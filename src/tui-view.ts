@@ -9,7 +9,7 @@ import { getTerminalColorMode, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { cut, evidenceLine, rule, toolDetail, toolLine, type ToolState } from "./chrome.ts";
 import { headerLines, type LibraryState, type Paint } from "./look.ts";
 import { type Glyphs, UNICODE } from "./skin.ts";
-import type { Words } from "./words.ts";
+import { toolWord, type Words } from "./words.ts";
 
 type Lang = "en" | "pt";
 export type Scheme = "dark" | "light";
@@ -151,10 +151,7 @@ export function messageText(content: unknown): string {
 	return content.filter((b: any) => b?.type === "text").map((b: any) => b.text ?? "").join("\n\n");
 }
 
-const toolWordOf = (w: Words | undefined, lang: Lang, name: string) => {
-	const short = name.replace(/^(zotero|scholar)_/, "");
-	return w ? (w.TOOLS[lang][short] ?? w.TOOLS.en[short] ?? name) : name;
-};
+const toolWordOf = (w: Words | undefined, lang: Lang, name: string) => (w ? toolWord(w, lang, name) : name);
 
 /** One entry as lines, without the empty line that separates entries. */
 export function entryLines(e: Entry, width: number, c: TranscriptContext): string[] {

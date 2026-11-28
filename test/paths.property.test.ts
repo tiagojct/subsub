@@ -85,13 +85,17 @@ test("secret files: spellings of a protected file are all secret", () => {
 	mkdirSync(join(root, "x"), { recursive: true });
 	mkdirSync(agent);
 	writeFileSync(join(agent, "auth.json"), "{}");
+	writeFileSync(join(agent, "models.json"), "{}");
+	writeFileSync(join(root, "web.json"), "{}");
 	const before = process.env.SUBSUB_AGENT_DIR;
 	process.env.SUBSUB_AGENT_DIR = agent;
 	try {
-		const file = join(agent, "auth.json");
-		const spellings = [file, file.replace(/\//g, "//"), `${root}/x/../agent/auth.json`, `${root}/./agent/./auth.json`, `@${file}`, pathToFileURL(file).href, "agent/auth.json"];
-		if (FOLD) spellings.push(file.replace("auth", "AUTH"), file.replace("agent", "Agent"));
-		for (const s of spellings) assert.ok(isSecret(normalizeToolPath(s, root)), s);
+		for (const file of [join(agent, "auth.json"), join(agent, "models.json"), join(root, "web.json")]) {
+			const rel = relative(root, file);
+			const spellings = [file, file.replace(/\//g, "//"), `${root}/x/../${rel}`, `${root}/./${rel}`, `@${file}`, pathToFileURL(file).href, rel];
+			if (FOLD) spellings.push(file.toUpperCase());
+			for (const s of spellings) assert.ok(isSecret(normalizeToolPath(s, root)), s);
+		}
 		// A search of a folder that holds a secret file is refused too.
 		assert.ok(isSecret(normalizeToolPath(".", root), true));
 		const r = rng(7);

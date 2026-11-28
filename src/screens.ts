@@ -7,7 +7,7 @@
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { cut, evidenceLine, fill, rule } from "./chrome.ts";
 import type { Paint } from "./look.ts";
-import { frontMatter, field } from "./notes.ts";
+import { bodyOf, frontMatter, field } from "./notes.ts";
 import { type Glyphs, UNICODE } from "./skin.ts";
 
 type Lang = "en" | "pt";
@@ -178,7 +178,7 @@ export class NotesView {
 		const text = this.text();
 		const front = frontMatter(text);
 		const evidence = front ? field(front, "evidence") : undefined;
-		const body = front ? text.slice(text.indexOf("\n---", 3) + 4).replace(/^\r?\n/, "") : text;
+		const body = bodyOf(text);
 		const entries = this.entries();
 		const view = notesLines({
 			width, rows: this.height(), lang: this.o.lang, paint: this.o.paint, glyphs: this.o.glyphs, mode: this.mode, entries: entries.map((n) => n.rel), total: this.o.notes.length,

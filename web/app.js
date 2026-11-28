@@ -534,10 +534,11 @@ async function openNote(path) {
 	attachCopyButtons(content);
 	attachTableButtons(content, data.name.replace(/\.md$/i, ""));
 	// The evidence line: what the note was written from, drawn solid, dashed or dotted.
-	const evidence = front && /^evidence:\s*(.+?)\s*$/m.exec(front[1])?.[1];
-	const kind = evidence && (/full/i.test(evidence) ? "ev-full" : /abstract/i.test(evidence) ? "ev-abstract" : /metadata/i.test(evidence) ? "ev-meta" : "");
+	const rawEvidence = front && /^evidence:\s*(.+?)\s*$/m.exec(front[1])?.[1];
+	const evidence = rawEvidence && rawEvidence.trim().replace(/^["']|["']$/g, "").trim();
+	const kind = evidence && (/full/i.test(evidence) ? "ev-full" : /abstract/i.test(evidence) ? "ev-abstract" : /metadata|metadados/i.test(evidence) ? "ev-meta" : "");
 	$("note-body").replaceChildren(
-		evidence ? el("p", { class: `evidence ${kind}` }, "evidence: ", el("span", { text: evidence })) : "",
+		evidence ? el("p", { class: `evidence ${kind}` }, t("evidenceLabel"), el("span", { text: evidence })) : "",
 		front ? el("details", { class: "front" }, el("summary", { text: t("properties") }), el("pre", { text: front[1] })) : "",
 		content,
 	);
@@ -1160,6 +1161,10 @@ function onEvent(ev) {
 				// The mode buttons show the mode; these confirmations would only repeat it.
 				if (/^Sub-Sub: (Librarian|Researcher) mode\./.test(ev.message)) break;
 				note(ev.message, ev.notifyType === "error" ? "error" : ev.notifyType === "warning" ? "warning" : "info", /\n/.test(ev.message));
+			} else if (ev.method === "set_editor_text") {
+				input.value = String(ev.text ?? "");
+				input.focus();
+				autosize();
 			} else {
 				dialogs.push(ev);
 				nextDialog();
@@ -1229,6 +1234,7 @@ function dialogTitle(d) {
 	if ((m = raw.match(/^(?:run|executar) (\S+)\?$/))) return upper(t("run", { x: toolLabel(m[1]) }));
 	if (raw === "undo?" || raw === "anular?") return t("undoAsk");
 	if ((m = raw.match(/^(?:write the Starbuck report to|escrever o relatório do Starbuck em) (.+)\?$/))) return t("starbuckReport", { x: m[1] });
+	if ((m = raw.match(/^(?:let Starbuck change the bibliography of|deixar o Starbuck alterar a bibliografia de) (.+)\?$/))) return t("starbuckFix", { x: m[1] });
 	if ((m = raw.match(/^(write|edit) (.+)\?$/))) return t("write", { x: m[2] });
 	return raw;
 }
@@ -1258,19 +1264,38 @@ function dropStaleDialog() {
 	}
 }
 
+/**
+ * An approval with a list: an import whose items can be left out one by one. pi has no such dialog, so Sub-Sub sends an editor dialog
+ * whose text is this JSON (choosePrefill in src/dialogs.ts); the answer is the JSON list of the ids that are kept.
+ */
+function parseChoose(prefill) {
+	if (typeof prefill !== "string" || !prefill.startsWith("{")) return null;
+	try {
+		const v = JSON.parse(prefill);
+		if (v?.kind !== "subsub-choose" || !Array.isArray(v.items)) return null;
+		const items = v.items.filter((i) => typeof i?.id === "string" && typeof i?.line === "string");
+		return items.length ? { head: String(v.head ?? ""), items, tail: String(v.tail ?? "") } : null;
+	} catch {
+		return null;
+	}
+}
+
 function nextDialog() {
 	if (shownDialog || !dialogs.length) return;
 	const d = dialogs[0];
 	shownDialog = d;
 	const dlg = $("dialog");
-	$("dialog-kicker").textContent = d.method === "confirm" ? t("previewKicker") : "";
+	const choose = d.method === "editor" ? parseChoose(d.prefill) : null;
+	// An approval: yes or no for the whole preview, or a list whose items can be left out.
+	const approval = d.method === "confirm" || Boolean(choose);
+	$("dialog-kicker").textContent = approval ? t("previewKicker") : "";
 	$("dialog-title").textContent = dialogTitle(d);
 	const hint = $("dialog-hint");
-	hint.textContent = d.method === "confirm" ? t("approveHint") : "";
-	hint.hidden = d.method !== "confirm";
+	hint.textContent = choose ? t("chooseHint") : approval ? t("approveHint") : "";
+	hint.hidden = !approval;
 	const pre = $("dialog-message");
-	pre.hidden = !d.message;
-	if (d.message) paintPreview(pre, d.message);
+	pre.hidden = !d.message || Boolean(choose);
+	if (d.message && !choose) paintPreview(pre, d.message);
 	const body = $("dialog-body");
 	body.replaceChildren();
 	const buttons = $("dialog-buttons");
@@ -1295,7 +1320,31 @@ function nextDialog() {
 		if (!tooSoon()) answer(reply);
 	};
 	$("dialog-form").onsubmit = (e) => e.preventDefault();
-	if (d.method === "confirm") {
+	const kept = () => (choose ? [...body.querySelectorAll("input[type=checkbox]")].filter((b) => b.checked).map((b) => b.value) : []);
+	const yesChosen = () => {
+		const keep = kept();
+		if (keep.length) answer({ value: JSON.stringify(keep) });
+	};
+	if (choose) {
+		const yes = el("button", { type: "button", class: "primary", onclick: () => !tooSoon() && yesChosen() });
+		const count = () => {
+			const k = kept().length;
+			yes.textContent = t("yesSome", { k, n: choose.items.length });
+			yes.disabled = k === 0;
+			for (const row of body.querySelectorAll("label")) row.classList.toggle("out", !row.querySelector("input").checked);
+		};
+		const box = el("div", { class: "preview pick" });
+		if (choose.head) box.append(el("div", { class: "pick-head", text: choose.head }));
+		for (const it of choose.items) box.append(el("label", {}, el("input", { type: "checkbox", value: it.id, checked: true, onchange: count }), el("span", { text: it.line })));
+		if (choose.tail) box.append(el("div", { class: "pick-tail", text: choose.tail }));
+		body.append(box);
+		buttons.append(
+			el("span", { class: "modal-shortcut-hint", text: t("chooseShortcutHint") }),
+			el("button", { type: "button", class: "secondary", text: t("no"), onclick: click({ cancelled: true }) }),
+			yes,
+		);
+		count();
+	} else if (d.method === "confirm") {
 		buttons.append(
 			el("span", { class: "modal-shortcut-hint", text: t("confirmShortcutHint") }),
 			el("button", { type: "button", class: "secondary", text: t("no"), onclick: click({ confirmed: false }) }),
@@ -1319,7 +1368,7 @@ function nextDialog() {
 	}
 	const yesKeys = lang === "pt" ? ["s", "S", "y", "Y"] : ["y", "Y"];
 	dlg.onkeydown = (e) => {
-		if (d.method === "confirm") {
+		if (approval) {
 			if (e.repeat || tooSoon()) {
 				// Escape still declines (through oncancel); Enter and Space would press the focused button.
 				if (e.key !== "Escape" && e.key !== "Tab") e.preventDefault();
@@ -1327,10 +1376,11 @@ function nextDialog() {
 			}
 			if (yesKeys.includes(e.key) || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
 				e.preventDefault();
-				answer({ confirmed: true });
+				if (choose) yesChosen();
+				else answer({ confirmed: true });
 			} else if (e.key === "n" || e.key === "N") {
 				e.preventDefault();
-				answer({ confirmed: false });
+				answer(choose ? { cancelled: true } : { confirmed: false });
 			}
 		}
 	};
@@ -1339,7 +1389,8 @@ function nextDialog() {
 		answer(d.method === "confirm" ? { confirmed: false } : { cancelled: true });
 	};
 	if (!dlg.open) dlg.showModal();
-	buttons.querySelector(d.method === "confirm" ? ".secondary" : "button")?.focus();
+	// A list: the first item has the focus, so Space leaves it out and Tab goes on to the next.
+	(choose ? body.querySelector("input") : buttons.querySelector(d.method === "confirm" ? ".secondary" : "button"))?.focus();
 }
 
 // ---------------------------------------------------------------- models and keys

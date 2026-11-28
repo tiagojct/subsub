@@ -41,12 +41,12 @@ import { formatChecks, runChecks } from "./doctor.ts";
 import { PURPOSES, type Purpose, readArgs, readInstruction, type ReadRequest } from "./read.ts";
 import { checkLiteratureNote, editedText, field, frontMatter, itemKeyOf, missingQuotes, quoteProblem, quotesIn, sourceOf, withPageLinks } from "./notes.ts";
 import { buildPolicy, isSecret, judgePath, normalizeToolPath, realish, within } from "./paths.ts";
-import { describeArgs, formatPreview, isEmptyPreview } from "./preview.ts";
+import { type Choosable, choosable, describeArgs, formatPreview, isEmptyPreview, keptPreview } from "./preview.ts";
 import { perMinuteWait, providerTrouble, TROUBLE_TEXT, TROUBLE_TEXT_PT } from "./keys.ts";
 import { headerLines, LIBRARIAN_THEME, type LibraryState, paintPreview, QUOTES, type Scheme, schemeFromAnsi, themeName } from "./look.ts";
 import { footerLines, toolRenderers, usageTotals } from "./chrome.ts";
 import { type CostLevel, costStatus, money, usesModel } from "./cost.ts";
-import { ApprovalView } from "./dialogs.ts";
+import { ApprovalView, choosePrefill, keptIds } from "./dialogs.ts";
 import { allowedFile, listNotes, OPENABLE, openFile } from "./files.ts";
 import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts";
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
@@ -54,7 +54,7 @@ import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
 import { dirName, noteName } from "./layout.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
-import { activeTools, duplicateServerTool, gateKind, SERVER_PREFIXES, toolsFor, unavailableReason, outboundProblem } from "./roles.ts";
+import { activeTools, duplicateServerTool, gateKind, NO_GATE, SERVER_PREFIXES, toolsFor, unavailableReason, outboundProblem } from "./roles.ts";
 
 const MODE_ENTRY = "subsub-mode";
 
@@ -72,6 +72,7 @@ const BENCH_ENTRY = "subsub-bench";
 /** The quote check reads an item's full text in parts of this size, up to this many parts (3 million characters, a long book). */
 const FULLTEXT_PART_CHARS = 60_000;
 const FULLTEXT_PARTS = 50;
+const MAX_FULLTEXTS = 16;
 
 interface FullText {
 	text: string;
@@ -193,6 +194,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	let resumeTimer: ReturnType<typeof setTimeout> | undefined;
 	let turnStart = 0;
 	let turnTools = 0;
+	let zoteroChanged = false;
 	/** The cost level already noted in this session, so each note comes once. */
 	let costNoted: CostLevel | undefined;
 	let webCtx: ExtensionContext | undefined;
@@ -238,21 +240,57 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	 * RPC, it is pi's confirm dialog. Only a yes counts: anything else, including a dialog that cannot open, is a no.
 	 */
 	async function approve(ctx: ExtensionContext, title: string, body: string): Promise<boolean> {
-		if (lookOn(ctx) && typeof ctx.ui.custom === "function") {
-			const answer = await ctx.ui.custom<boolean>(
-				(tui, theme, _keys, done) =>
-					new ApprovalView({ title: dialogTitle(words, lang, title), body, lang, paint: paintFromTheme(theme), glyphs: glyphs(), done, rows: () => tui.terminal?.rows ?? 24, redraw: () => tui.requestRender() }),
-				// In place of the input box, under the conversation: an overlay let the conversation show through beside and below it.
-				// When the notes or library screen is open, an inline dialog would be under it and still take the keys (a "y" typed in the
-				// search would apply the change unseen): then it is drawn over the screen, at the bottom, the full width.
-				screens > 0
-					? { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "bottom-left", margin: 0 } }
-					: { blocked: { kind: "permission", message: title } },
+		return (await ask(ctx, title, body)) === true;
+	}
+
+	function withAbort<T>(work: Promise<T>, signal: AbortSignal | undefined, onAbort: T): Promise<T> {
+		if (!signal) return work;
+		if (signal.aborted) return Promise.resolve(onAbort);
+		return new Promise<T>((resolve) => {
+			const abort = () => resolve(onAbort);
+			signal.addEventListener("abort", abort, { once: true });
+			work.then(
+				(v) => (signal.removeEventListener("abort", abort), resolve(v)),
+				() => (signal.removeEventListener("abort", abort), resolve(onAbort)),
 			);
+		});
+	}
+
+	/**
+	 * approve, and with `choose`, a list whose items the user can leave out (see choosable in preview.ts): the answer is then false, true
+	 * (all items) or the ids that are kept. The list is offered in the terminal look and in Sub-Sub's own clients (subsub tui, the web
+	 * view), which read the choose dialog (dialogs.ts); elsewhere it is pi's yes or no for all items.
+	 */
+	async function ask(ctx: ExtensionContext, title: string, body: string, choose?: Choosable): Promise<boolean | string[]> {
+		const offered = choose?.items.map((i) => i.id) ?? [];
+		const some = (keep: string[] | null) => (keep && keep.length ? (keep.length === offered.length ? true : keep) : false);
+		if (lookOn(ctx) && typeof ctx.ui.custom === "function") {
+			const answer = await withAbort(
+				ctx.ui.custom<boolean | string[]>(
+					(tui, theme, _keys, done) =>
+						new ApprovalView({ title: dialogTitle(words, lang, title), body, lang, paint: paintFromTheme(theme), glyphs: glyphs(), choose, done: (yes, keep) => done(yes ? (keep ?? true) : false), rows: () => tui.terminal?.rows ?? 24, redraw: () => tui.requestRender() }),
+					// In place of the input box, under the conversation: an overlay let the conversation show through beside and below it.
+					// When the notes or library screen is open, an inline dialog would be under it and still take the keys (a "y" typed in the
+					// search would apply the change unseen): then it is drawn over the screen, at the bottom, the full width.
+					screens > 0
+						? { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "bottom-left", margin: 0 } }
+						: { blocked: { kind: "permission", message: title } },
+				),
+				ctx.signal,
+				false,
+			);
+			if (Array.isArray(answer)) return some(keptIds(answer, offered));
 			return answer === true;
 		}
-		return (await ctx.ui.confirm(title, body)) === true;
+		if (choose && sideChannel && ctx.mode === "rpc") {
+			const value = await withAbort(ctx.ui.editor(title, choosePrefill(choose)), ctx.signal, undefined);
+			return value === undefined ? false : some(keptIds(value, offered));
+		}
+		return (await withAbort(ctx.ui.confirm(title, body, { signal: ctx.signal }), ctx.signal, false)) === true;
 	}
+
+	/** A note for the model on the result of a call from which the user left items out, by tool call. */
+	const leftOutNotes = new Map<string, string>();
 
 	/** The notes and library screens cover the terminal: the conversation is behind them and comes back when they close. */
 	const OVERLAY = { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left", margin: 0 } } as const;
@@ -280,12 +318,12 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 					new NotesView({
 						notes,
 						read: (path) => {
-							const file = allowedFile(path, root, cfg.vault);
+							const file = allowedFile(path, root, cfg.vault, cfg.envFile);
 							return file && statSync(file).size < 2_000_000 ? readFileSync(file, "utf8") : "";
 						},
 						markdown: (text, width) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width),
 						open: (path) => {
-							const file = allowedFile(path, root, cfg.vault);
+							const file = allowedFile(path, root, cfg.vault, cfg.envFile);
 							if (file && OPENABLE.has(extname(file).toLowerCase())) openFile(file, cfg.vault);
 						},
 						done: () => done(),
@@ -358,15 +396,18 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	/** The group libraries in Zotero, from the last library check (read-only; searched with the user's library). */
 	let groups: Array<{ library: string; name: string }> = [];
 
-	/** Search the user's library, then each group library; a group's items carry the group. */
+	/** Search the user's library and each group library; a group's items carry the group. */
 	async function searchLibraries(query: string): Promise<LibraryItem[]> {
-		const first = await current().call("zotero_find_items", { query, limit: 25 });
+		const [first, ...groupResults] = await Promise.all([
+			current().call("zotero_find_items", { query, limit: 25 }),
+			...groups.map((g) => current().call("zotero_find_items", { query, limit: 25, library: g.library }).catch(() => ({ isError: true, text: "", data: undefined }))),
+		]);
 		if (first.isError) throw new Error(first.text);
 		const items = ((first.data as { items?: LibraryItem[] })?.items ?? []).filter((it) => it && it.key);
-		for (const g of groups) {
-			const r = await current().call("zotero_find_items", { query, limit: 25, library: g.library });
+		for (let i = 0; i < groups.length; i++) {
+			const r = groupResults[i];
 			if (r.isError) continue;
-			for (const it of (r.data as { items?: LibraryItem[] })?.items ?? []) if (it?.key) items.push({ ...it, library: g.library, group: g.name });
+			for (const it of (r.data as { items?: LibraryItem[] })?.items ?? []) if (it?.key) items.push({ ...it, library: groups[i].library, group: groups[i].name });
 		}
 		return items;
 	}
@@ -499,6 +540,14 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		if (resumeTimer) clearTimeout(resumeTimer);
+		resumeTimer = undefined;
+		resumes = 0;
+		lastError = undefined;
+		recentError = undefined;
+		zoteroChanged = false;
+		leftOutNotes.clear();
+		fullTexts.clear();
 		costNoted = undefined; // a new or another conversation: its own cost
 		if (!bridge) {
 			const b = new Bridge(ownVersion() || undefined);
@@ -539,6 +588,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 
 	pi.on("session_shutdown", async () => {
 		if (resumeTimer) clearTimeout(resumeTimer);
+		resumeTimer = undefined;
+		leftOutNotes.clear();
+		fullTexts.clear();
 		if (deps.bridge) return;
 		const b = bridge;
 		bridge = undefined;
@@ -566,8 +618,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	pi.on("tool_execution_start", async (event, ctx) => {
 		if (lookActive && words && !event.parentToolCallId) ctx.ui.setWorkingMessage?.(`${toolWord(words, lang, event.toolName)}...`);
 	});
-	pi.on("tool_execution_end", async (_event, ctx) => {
+	pi.on("tool_execution_end", async (event, ctx) => {
 		if (lookActive) ctx.ui.setWorkingMessage?.();
+		if (!event?.isError && event?.toolName?.startsWith("zotero_") && !NO_GATE.has(event.toolName) && event.toolName !== "zotero_export_markdown") zoteroChanged = true;
 	});
 	pi.on("turn_end", async () => redraw());
 	// A provider error in plain words (quota, busy, blocked, key); the web view words its own.
@@ -581,6 +634,11 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	});
 
 	pi.on("tool_result", async (event) => {
+		const note = leftOutNotes.get(event.toolCallId);
+		if (note) {
+			leftOutNotes.delete(event.toolCallId);
+			if (!event.isError) return { content: [...event.content, { type: "text" as const, text: note }] };
+		}
 		if (!event.isError) return;
 		const text = event.content.map((c) => (c.type === "text" ? c.text : "")).join(" ");
 		recentError = `${(event as { toolName?: string }).toolName ?? "tool"}: ${text}`.slice(0, 2000);
@@ -589,6 +647,10 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	// A per-minute limit (free tiers): wait as long as the provider says, then continue the task,
 	// up to three times per request of the user. Anything the user types cancels the wait.
 	pi.on("agent_end", async (_event, ctx) => {
+		if (zoteroChanged) {
+			zoteroChanged = false;
+			if (lookActive || sideChannel) void refreshLibrary();
+		}
 		const spent = costStatus(usageTotals(ctx.sessionManager.getEntries()).cost, cfg.costLimit);
 		if (spent.level !== "ok" && costNoted !== spent.level) {
 			costNoted = spent.level;
@@ -666,6 +728,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	/** Model test (subsub-bench): record every change instead of asking, and apply none. */
 	const benchOut = process.env.SUBSUB_BENCH_OUT ? expand(process.env.SUBSUB_BENCH_OUT) : undefined;
 	const record = (data: Record<string, unknown>) => pi.appendEntry(BENCH_ENTRY, data);
+	const policyFor = (cwd: string) => buildPolicy({ vault: cfg.vault, cwd, serverDir: cfg.serverDir, starbuckDir: cfg.starbuckDir, packageDir: PACKAGE_DIR });
 
 	pi.on("tool_call", async (event, ctx) => {
 		turnTools++;
@@ -704,7 +767,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			const target = normalizeToolPath(String(input.path ?? ""), ctx.cwd);
 			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal);
 			if (noteProblem) return { block: true, reason: noteProblem };
-			const verdict = judgePath(target, buildPolicy({ vault: cfg.vault, cwd: ctx.cwd, serverDir: cfg.serverDir, packageDir: PACKAGE_DIR }));
+			const verdict = judgePath(target, policyFor(ctx.cwd));
 			if (verdict.ok) return undefined;
 			if (!ctx.hasUI) return { block: true, reason: `Writing ${target} needs ${user}'s approval: ${verdict.why}.` };
 			const ok = await approve(ctx, `Sub-Sub: ${name} ${target}?`, L(`Asking because ${verdict.why}.`, `Pergunto porque: ${verdict.why}.`));
@@ -716,7 +779,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 		if (kind === "confirm") {
 			// A file the tool writes is judged like any file write: protected files stay protected.
 			if (typeof input.output_path === "string") {
-				const verdict = judgePath(normalizeToolPath(input.output_path, ctx.cwd), buildPolicy({ vault: cfg.vault, cwd: ctx.cwd, serverDir: cfg.serverDir, packageDir: PACKAGE_DIR }));
+				const verdict = judgePath(normalizeToolPath(input.output_path, ctx.cwd), policyFor(ctx.cwd));
 				if (!verdict.ok && /protected|hidden/.test(verdict.why)) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
 			}
 			const ok = await approve(ctx, L(`Sub-Sub: run ${name}?`, `Sub-Sub: executar ${name}?`), describeArgs(input));
@@ -740,23 +803,61 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 		}
 		const title = L(`Sub-Sub: apply ${name.replace(/^(zotero|scholar)_/, "")}?`, `Sub-Sub: aplicar ${name.replace(/^(zotero|scholar)_/, "")}?`);
 		let shown = formatPreview(name, preview.data ?? preview.text, lang);
+		const firstChoose = choosable(name, preview.data, lang);
+		const allLeftOut: Array<{ id: string; line: string }> = [];
 		// The dialog may stay open for minutes. Before applying, compute the preview again: if the
 		// library changed meanwhile (an edit in Zotero, new items), show the new preview instead.
 		for (let round = 0; round < 3; round++) {
-			const ok = await approve(ctx, round ? `${title} ${L("(the library changed; this is the new preview)", "(a biblioteca mudou; esta é a nova pré-visualização)")}` : title, paintFor(ctx)(shown));
-			logUsage(cfg.usageLog, { ev: "change", tool: name, approved: ok });
-			if (!ok) return { block: true, reason: `${user} did not approve this change. Ask what to change; do not retry the same call.` };
+			// An import can be applied in part: the user leaves items out, and only the identifiers of the kept items are sent.
+			const choose = choosable(name, preview.data, lang) ?? undefined;
+			const answer = await ask(ctx, round ? `${title} ${L("(the library changed; this is the new preview)", "(a biblioteca mudou; esta é a nova pré-visualização)")}` : title, paintFor(ctx)(shown), choose);
+			const leftOut = Array.isArray(answer) && choose ? choose.items.filter((i) => !answer.includes(i.id)) : [];
+			logUsage(cfg.usageLog, { ev: "change", tool: name, approved: answer !== false, ...(leftOut.length ? { left_out: leftOut.length } : {}) });
+			if (answer === false) {
+				leftOutNotes.delete(event.toolCallId);
+				return { block: true, reason: `${user} did not approve this change. Ask what to change; do not retry the same call.` };
+			}
+			let expected = shown;
+			if (Array.isArray(answer)) {
+				const keep = new Set(answer);
+				const ids = Array.isArray(input.identifiers) ? input.identifiers : [];
+				const kept = [...new Set(ids.filter((i): i is string => typeof i === "string" && keep.has(i)))];
+				if (kept.length !== answer.length) {
+					leftOutNotes.delete(event.toolCallId);
+					return { block: true, reason: `Sub-Sub could not match the items ${user} kept to the identifiers of the call. Nothing was imported. Ask ${user} which items to import.` };
+				}
+				input.identifiers = kept;
+				for (const item of leftOut) if (!allLeftOut.some((x) => x.id === item.id)) allLeftOut.push(item);
+				expected = formatPreview(name, keptPreview(preview.data, answer), lang);
+			}
+			if (allLeftOut.length && firstChoose) {
+				leftOutNotes.set(event.toolCallId, `${user} left out ${allLeftOut.length} of the ${firstChoose.items.length} items in the preview, and they were not imported: ${allLeftOut.map((i) => i.id).join(", ")}. Do not import them again unless ${user} asks.`);
+			}
 			let again;
 			try {
 				again = await current().call(name, { ...input, dry_run: true }, ctx.signal);
 			} catch (err) {
+				leftOutNotes.delete(event.toolCallId);
 				return { block: true, reason: `Preview failed: ${(err as Error).message}` };
 			}
-			if (again.isError) return { block: true, reason: again.text };
+			if (again.isError) {
+				leftOutNotes.delete(event.toolCallId);
+				return { block: true, reason: again.text };
+			}
+			if (isEmptyPreview(again.data)) {
+				leftOutNotes.delete(event.toolCallId);
+				return {
+					block: true,
+					reason: `Nothing to apply: the library changed while the preview was open, so no item needs changing now. Tell ${user} why in plain words. Preview: ${JSON.stringify(again.data).slice(0, 2000)}`,
+				};
+			}
 			const now = formatPreview(name, again.data ?? again.text, lang);
-			if (now === shown) return undefined;
+			if (now === expected) return undefined;
+			leftOutNotes.delete(event.toolCallId);
 			shown = now;
+			preview = again;
 		}
+		leftOutNotes.delete(event.toolCallId);
 		return { block: true, reason: "The library kept changing while the preview was open. Nothing was applied; try again." };
 	});
 
@@ -821,7 +922,13 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 		}
 		if (!text) return undefined;
 		const full = { text, attachment, complete };
-		if (complete) fullTexts.set(key, full);
+		if (complete) {
+			if (fullTexts.size >= MAX_FULLTEXTS) {
+				const oldest = fullTexts.keys().next().value;
+				if (oldest !== undefined) fullTexts.delete(oldest);
+			}
+			fullTexts.set(key, full);
+		}
 		return full;
 	}
 
@@ -852,7 +959,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				? join(dirname(normalizeToolPath(String(input.path), ctx.cwd)), "_starbuck")
 				: undefined;
 		if (!dir) return undefined;
-		const verdict = judgePath(dir, buildPolicy({ vault: cfg.vault, cwd: ctx.cwd, serverDir: cfg.serverDir, packageDir: PACKAGE_DIR }));
+		const verdict = judgePath(dir, policyFor(ctx.cwd));
 		if (verdict.ok) return undefined;
 		if (benchOut) {
 			record({ kind: "path_blocked", tool: name, path: dir });
@@ -1153,6 +1260,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				return;
 			}
 			const d = (res.data ?? {}) as Record<string, unknown>;
+			if (!res.isError && (lookActive || sideChannel)) void refreshLibrary();
 			ctx.ui.notify(res.isError ? res.text : L(`Undone: ${d.applied} item(s).`, `Anulado: ${d.applied} item(ns).`), res.isError ? "error" : "info");
 		},
 	});

@@ -19,6 +19,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, stat
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize, relative, sep } from "node:path";
+import { pipeline } from "node:stream";
 import { agentDirFor, chooseCwd, PACKAGE_DIR, packageVersion } from "./cli.ts";
 import { configPath, loadConfig, RECOMMENDED_MODELS, readConfigFile, saveConfig, type SubsubConfig, uiLanguage, withStarbuck } from "./config.ts";
 import { modelsAfterLogin } from "./init.ts";
@@ -189,6 +190,11 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
 	res.end(text);
 }
 
+function streamFile(file: string, res: ServerResponse, headers: Record<string, string>): void {
+	res.writeHead(200, headers);
+	pipeline(createReadStream(file), res, () => {});
+}
+
 /** The body of a POST as a JSON object ({} when empty); anything else is a BadRequest. */
 export async function readJson(req: AsyncIterable<unknown>, limit = 1_000_000): Promise<Record<string, any>> {
 	let size = 0;
@@ -266,7 +272,6 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 	let restarting = false;
 	let switching = false; // a restart for a new model, add-on or key is under way
 	let lastSession: string | undefined;
-	let refreshAfterRun = false;
 
 	/** The mode to start pi in: the one on screen, else the --librarian flag. A session's own mode still wins. */
 	function modeArgs(): string[] {
@@ -280,7 +285,21 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 
 	function broadcast(ev: unknown): void {
 		const data = `data: ${JSON.stringify(ev)}\n\n`;
-		for (const c of clients) c.write(data);
+		for (const c of clients) if (!c.destroyed && !c.writableEnded) c.write(data);
+	}
+
+	function cancelDialogs(answer = false): void {
+		for (const [id, d] of dialogs) {
+			if (answer && agent.proc) {
+				try {
+					agent.write({ type: "extension_ui_response", id, ...(d.method === "confirm" ? { confirmed: false } : { cancelled: true }) });
+				} catch {
+					/* pi already stopped */
+				}
+			}
+			broadcast({ type: "dialog_closed", id });
+		}
+		dialogs.clear();
 	}
 
 	agent.on((ev) => {
@@ -291,27 +310,19 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 			} else if (side.take(ev) === "state") {
 				subsubState = side.state;
 				broadcast({ type: "subsub_state", state: subsubState });
-			} else if (ev.method === "notify") {
+			} else if (ev.method === "notify" || ev.method === "set_editor_text") {
 				broadcast(ev);
 			}
 			return;
 		}
 		if (ev.type === "agent_start") busy = true;
-		if (ev.type === "agent_settled") {
-			busy = false;
-			if (refreshAfterRun) {
-				refreshAfterRun = false;
-				agent.request({ type: "prompt", message: "/subsub-refresh" }).catch(() => {});
-			}
-		}
-		if (ev.type === "tool_execution_end" && /^zotero_/.test(String(ev.toolName)) && !ev.isError) refreshAfterRun = true;
+		if (ev.type === "agent_settled") busy = false;
 		broadcast(ev);
 	});
 	agent.onExit = (code) => {
 		if (restarting) return;
 		busy = false;
-		for (const id of dialogs.keys()) broadcast({ type: "dialog_closed", id });
-		dialogs.clear();
+		cancelDialogs();
 		broadcast({ type: "agent_exit", code, stderr: agent.stderr.slice(-1500) });
 		log(`pi stopped (code ${code}).\n${agent.stderr.slice(-2000)}`);
 	};
@@ -355,8 +366,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 			/* keep the last one known */
 		}
 		restarting = true;
-		for (const id of dialogs.keys()) broadcast({ type: "dialog_closed", id });
-		dialogs.clear();
+		cancelDialogs();
 		try {
 			await agent.stop();
 		} finally {
@@ -391,7 +401,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 		}
 	}, 15_000);
 	const keepAlive = setInterval(() => {
-		for (const c of clients) c.write(": keep-alive\n\n");
+		for (const c of clients) if (!c.destroyed && !c.writableEnded) c.write(": keep-alive\n\n");
 	}, 20_000);
 
 	// ---- HTTP
@@ -427,14 +437,13 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 		if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
 			const file = staticFile(webDir, url.pathname);
 			if (!file) return send(res, 404, "Not found.", common);
-			res.writeHead(200, {
+			return streamFile(file, res, {
 				...common,
 				"Content-Type": TYPES[extname(file)] ?? "application/octet-stream",
 				"Content-Security-Policy": CSP,
 				"X-Content-Type-Options": "nosniff",
 				"Cache-Control": "no-cache",
 			});
-			return void createReadStream(file).pipe(res);
 		}
 
 		// ---- API
@@ -448,13 +457,17 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 				case "GET /api/events": {
 					res.writeHead(200, { ...common, "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
 					res.write(": hello\n\n");
-					clients.add(res);
 					lastSeen = Date.now();
+					let gone = false;
 					req.on("close", () => {
+						gone = true;
 						clients.delete(res);
 						lastSeen = Date.now();
 					});
-					res.write(`data: ${JSON.stringify(await snapshot())}\n\n`);
+					const snap = await snapshot();
+					if (gone || res.destroyed || res.writableEnded) return;
+					res.write(`data: ${JSON.stringify(snap)}\n\n`);
+					clients.add(res);
 					agent.request({ type: "prompt", message: "/subsub-refresh" }).catch(() => {});
 					return;
 				}
@@ -475,6 +488,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					return send(res, 200, { ok: true, disposition });
 				}
 				case "POST /api/abort":
+					cancelDialogs(true);
 					await agent.request({ type: "abort" });
 					return send(res, 200, { ok: true });
 				case "POST /api/dialog": {
@@ -563,7 +577,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					const raw = url.searchParams.get("path") ?? "";
 					const wiki = !/[\\/]/.test(raw) && !/\.\w+$/.test(raw) ? wikilinkTarget(raw, notesRoot) : undefined;
 					// A relative path is tried in the working folder, then in the Sub-Sub folder (Literature/x.md).
-					const file = allowedFile(wiki ?? raw, cwd, cfg.vault) ?? allowedFile(raw, notesRoot, cfg.vault);
+					const file = allowedFile(wiki ?? raw, cwd, cfg.vault, cfg.envFile) ?? allowedFile(raw, notesRoot, cfg.vault, cfg.envFile);
 					if (!file) return send(res, 404, { error: "not found in the Sub-Sub folder" });
 					if (!NOTE_TYPES.has(extname(file).toLowerCase())) return send(res, 415, { error: "not a note" });
 					if (statSync(file).size > 2_000_000) return send(res, 413, { error: "too large to show" });
@@ -571,13 +585,12 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 				}
 				case "GET /api/note-file": {
 					const raw = url.searchParams.get("path") ?? "";
-					const file = allowedFile(raw, cwd, cfg.vault) ?? allowedFile(raw, notesRoot, cfg.vault);
+					const file = allowedFile(raw, cwd, cfg.vault, cfg.envFile) ?? allowedFile(raw, notesRoot, cfg.vault, cfg.envFile);
 					if (!file) return send(res, 404, { error: "not found in the Sub-Sub folder" });
 					const type = IMAGE_TYPES[extname(file).toLowerCase()];
 					if (!type) return send(res, 415, { error: "not an image" });
 					if (statSync(file).size > 20_000_000) return send(res, 413, { error: "too large to show" });
-					res.writeHead(200, { ...common, "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-					return void createReadStream(file).pipe(res);
+					return streamFile(file, res, { ...common, "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
 				}
 				case "GET /api/library": {
 					// 200 characters; the page cuts its query the same way (searchLibrary in web/app.js) to know the answer is its own.
@@ -615,7 +628,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					const body = await readJson(req);
 					const vault = cfg.vault;
 					// Judge the real file, so a link inside the Sub-Sub folder cannot open a document outside it.
-					const target = allowedFile(String(body.path ?? ""), cwd, vault);
+					const target = allowedFile(String(body.path ?? ""), cwd, vault, cfg.envFile);
 					if (!target) return send(res, 404, { error: "not found in the Sub-Sub folder" });
 					// Documents only: a file that the model wrote must never be run.
 					if (!OPENABLE.has(extname(target).toLowerCase())) return send(res, 403, { error: "Sub-Sub opens only notes and documents (.md, .txt, .pdf, .bib, .csv, .qmd)." });

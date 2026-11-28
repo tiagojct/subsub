@@ -63,7 +63,7 @@ export interface PathPolicy {
 	protectedPaths: string[];
 }
 
-export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; packageDir: string }): PathPolicy {
+export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; starbuckDir?: string; packageDir: string }): PathPolicy {
 	const home = realish(homedir());
 	const cwd = realish(opts.cwd);
 	const allowed: string[] = [];
@@ -78,6 +78,7 @@ export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: stri
 		join(home, ".zshrc"),
 		join(home, ".bashrc"),
 		realish(opts.serverDir),
+		...(opts.starbuckDir ? [realish(opts.starbuckDir)] : []),
 		realish(opts.packageDir),
 	];
 	if (opts.vault) {
@@ -109,10 +110,14 @@ export function judgePath(target: string, policy: PathPolicy): PathVerdict {
 /** Files with keys and passwords: the model may not read them, even when you ask. */
 export function secretPaths(): string[] {
 	const home = realish(homedir());
+	const customAgents = [process.env.SUBSUB_AGENT_DIR, process.env.PI_CODING_AGENT_DIR]
+		.filter((d): d is string => !!d)
+		.map((d) => realish(d.replace(/^~(?=$|[\\/])/, home)));
+	const agents = [join(home, ".subsub", "agent"), ...customAgents, join(home, ".pi", "agent")];
 	return [
-		join(home, ".subsub", "agent", "auth.json"),
-		...[process.env.SUBSUB_AGENT_DIR, process.env.PI_CODING_AGENT_DIR].filter((d): d is string => !!d).map((d) => join(realish(d.replace(/^~(?=$|[\\/])/, home)), "auth.json")),
-		join(home, ".pi", "agent", "auth.json"),
+		...agents.flatMap((d) => [join(d, "auth.json"), join(d, "models.json")]),
+		join(home, ".subsub", "web.json"),
+		...(process.env.SUBSUB_AGENT_DIR ? [join(dirname(realish(process.env.SUBSUB_AGENT_DIR.replace(/^~(?=$|[\\/])/, home))), "web.json")] : []),
 		join(home, ".config", "zotero-local-mcp", "env"),
 		join(home, ".ssh"),
 		join(home, ".aws"),

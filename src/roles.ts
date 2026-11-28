@@ -16,6 +16,10 @@ export const ZOTERO_READ = [
 	"standalone_items",
 	"get_item",
 	"get_fulltext",
+	"get_annotations",
+	"get_selected_items",
+	"show_in_zotero",
+	"get_job",
 	"list_tags",
 	"get_vocabulary",
 	"list_collections",
@@ -47,7 +51,7 @@ export const PREVIEW_WRITES = new Set([
 ]);
 
 /** Writes without a dry run that still need a yes. */
-export const CONFIRM_WRITES = new Set(["scholar_export_bibliography"]);
+export const CONFIRM_WRITES = new Set(["scholar_export_bibliography", "zotero_export_markdown"]);
 
 /** Zotero tools that look at the library or write only a note in the Sub-Sub folder. */
 export const ZOTERO_CHECKS = [

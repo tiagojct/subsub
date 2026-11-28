@@ -19,7 +19,7 @@ import { allowedFile, listNotes, OPENABLE, openFile } from "./files.ts";
 import { Agent, findLibrary, isDialog, Side, withHints } from "./rpc.ts";
 import { KEY_PROVIDERS, perMinuteWait, providerTrouble, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, saveCustomProvider } from "./providers.ts";
-import { ApprovalView } from "./dialogs.ts";
+import { ApprovalView, parseChoose } from "./dialogs.ts";
 import { itemRef, type Choice, ChoiceView, InputView, LibraryView, type LibraryItem, NotesView } from "./screens.ts";
 import { glyphs as chooseGlyphs, type Glyphs, workingFrames } from "./skin.ts";
 import { bannerLines, type Entry, entriesFromMessages, loadPalette, messageText, type Palette, schemeFromEnv, type Scheme, SIDE_WIDTH, sideLines, transcriptLines } from "./tui-view.ts";
@@ -210,6 +210,7 @@ export class TuiApp {
 			this.model = state?.model?.id ?? this.model;
 			this.sessionFile = state?.sessionFile ?? this.sessionFile;
 			const messages = (await this.d.agent.request({ type: "get_messages" }))?.messages ?? [];
+			this.tools.clear();
 			this.entries = entriesFromMessages(messages);
 			const commands = withHints((await this.d.agent.request({ type: "get_commands" }))?.commands ?? []);
 			this.editor.setAutocompleteProvider(new CombinedAutocompleteProvider(this.slashCommands(commands), this.d.cwd));
@@ -308,6 +309,7 @@ export class TuiApp {
 			const kind = this.side.take(ev);
 			if (kind === "state") return this.sideState();
 			if (ev.method === "notify") this.notice(ev.notifyType === "warning" ? "warning" : ev.notifyType === "error" ? "error" : "info", String(ev.message ?? ""));
+			else if (ev.method === "set_editor_text") this.editor.setText(String(ev.text ?? ""));
 			return this.tui.requestRender();
 		}
 		switch (ev?.type) {
@@ -423,13 +425,18 @@ export class TuiApp {
 		const centered = { width: "72%", minWidth: 44, maxHeight: "80%", anchor: "center" };
 		// The same plain title as in the web view ("Import?", not "Sub-Sub: apply import_identifiers?").
 		const title = dialogTitle(this.d.words, this.lang, String(ev.title ?? "Sub-Sub"));
-		if (ev.method === "confirm") {
+		// An approval with a list (an import whose items can be left out) comes as an editor dialog with a choose text (see dialogs.ts).
+		const choose = ev.method === "editor" ? parseChoose(ev.prefill) : null;
+		if (ev.method === "confirm" || choose) {
 			const p = this.palette.paint();
 			const body = paintPreview(String(ev.message ?? ""), p.ok, p.strike, p.text);
 			// Under the conversation, in place of the editor: an overlay let the conversation show through beside and below it.
 			// A screen that is open (notes, library) closes, so that the question is in view.
 			if (this.overlay) this.close();
-			const view = new ApprovalView({ title, body, lang: this.lang, paint: p, glyphs: this.d.glyphs, rows: c.rows, redraw: c.redraw, done: (yes) => this.reply(ev.id, { confirmed: yes }) });
+			const done = choose
+				? (yes: boolean, keep?: string[]) => this.reply(ev.id, yes && keep?.length ? { value: JSON.stringify(keep) } : { cancelled: true })
+				: (yes: boolean) => this.reply(ev.id, { confirmed: yes });
+			const view = new ApprovalView({ title, body, choose: choose ?? undefined, lang: this.lang, paint: p, glyphs: this.d.glyphs, rows: c.rows, redraw: c.redraw, done });
 			this.inline = view;
 			this.tui.setFocus(view);
 			this.dialogHandle = {
@@ -768,6 +775,11 @@ export class TuiApp {
 		const unavailable = /^\/(logout|settings|tree|fork|share|export|import|hotkeys|reload)(?=\s|$)/.exec(line);
 		if (unavailable) {
 			this.notice("info", this.lang === "pt" ? `/${unavailable[1]} não existe em subsub tui. Use subsub no terminal ou subsub web.` : `/${unavailable[1]} is not in subsub tui. Use subsub in the terminal, or subsub web.`);
+			return void this.tui.requestRender();
+		}
+		const idleOnly = new Set(["/model", "/sessions", "/resume", "/login", "/new"]);
+		if (this.busy && idleOnly.has(line)) {
+			this.notice("warning", this.lang === "pt" ? "Espere que o Sub-Sub termine." : "Wait until Sub-Sub finishes.");
 			return void this.tui.requestRender();
 		}
 		const own: Record<string, () => Promise<void> | void> = { "/restart": () => this.restart(), "/model": () => this.openModels(), "/notes": () => this.openNotes(), "/library": () => this.openLibrary(), "/actions": () => this.openActions(), "/sessions": () => this.openSessions(), "/resume": () => this.openSessions(), "/login": () => this.openLogin(), "/new": () => this.newConversation() };

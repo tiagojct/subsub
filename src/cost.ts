@@ -14,7 +14,7 @@ export function costStatus(spent: number | null, limit: number | undefined): { l
 export const money = (n: number) => `$${n.toFixed(2)}`;
 
 /** Commands that do not send anything to the model: no question for these. */
-export const LOCAL_COMMANDS = new Set(["subsub", "researcher", "librarian", "history", "undo", "notes", "library", "actions", "feedback"]);
+export const LOCAL_COMMANDS = new Set(["subsub", "researcher", "librarian", "history", "undo", "notes", "library", "actions", "feedback", "ai-statement"]);
 
 export function usesModel(text: string): boolean {
 	const cmd = /^\/([\w-]+)(?:\s|$)/.exec(text.trim())?.[1];

@@ -2,7 +2,7 @@
  * End to end: real pi (RPC mode) + Sub-Sub + the real Python servers
  * (zotero-local-mcp) + a fake Zotero + a scripted fake model.
  *
- * Needs ZLM_DIR (default ~/Projects/zotero-local-mcp) with a synced uv environment.
+ * Needs ZLM_DIR (defaults to ../../tools/zotero-local-mcp when present, else ~/Projects/zotero-local-mcp) with a synced uv environment.
  */
 
 import assert from "node:assert/strict";
@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
-const ZLM = process.env.ZLM_DIR ?? join(homedir(), "Projects", "zotero-local-mcp");
+const SIBLING_ZLM = join(ROOT, "..", "..", "tools", "zotero-local-mcp");
+const ZLM = process.env.ZLM_DIR ?? (existsSync(SIBLING_ZLM) ? SIBLING_ZLM : join(homedir(), "Projects", "zotero-local-mcp"));
 const PI_CLI = join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
 
 const VOCAB = `---
@@ -280,7 +281,8 @@ test("every tool of the real servers is on Sub-Sub's lists: a known read, a prev
 	}
 });
 
-const STARBUCK = process.env.STARBUCK_DIR ?? join(homedir(), "Projects", "starbuck");
+const SIBLING_STARBUCK = join(ROOT, "..", "starbuck");
+const STARBUCK = process.env.STARBUCK_DIR ?? (existsSync(SIBLING_STARBUCK) ? SIBLING_STARBUCK : join(homedir(), "Projects", "starbuck"));
 
 test("starbuck add-on: the verify server starts and checks a manuscript without asking", {
 	timeout: 180_000,

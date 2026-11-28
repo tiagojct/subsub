@@ -15,6 +15,10 @@ export function frontMatter(text: string): string | undefined {
 	return FRONT.exec(text)?.[1];
 }
 
+export function bodyOf(text: string): string {
+	return text.replace(FRONT, "");
+}
+
 export function field(front: string, name: string): string | undefined {
 	const m = new RegExp(`^${name}:[ \\t]*(.*)$`, "m").exec(front);
 	return m ? m[1].trim().replace(/^["']|["']$/g, "").trim() : undefined;
@@ -95,7 +99,7 @@ export function itemKeyOf(text: string): string | undefined {
  * Shorter quotes are usually terms, not passages, and are not checked.
  */
 export function quotesIn(text: string): string[] {
-	const body = text.replace(FRONT, "");
+	const body = bodyOf(text);
 	const out = new Set<string>();
 	// An opening mark follows a space or a bracket and a closing mark precedes one, so the text
 	// between one quote and the next ("a" (p. 3); then "b") is not taken for a quote.
@@ -146,7 +150,9 @@ export function missingQuotes(note: string, fullText: string, already: string[] 
  * of one page without marking the omission.
  */
 export function locate(source: string, passage: string, gap = 300): number {
-	const whole = source.indexOf(matchable(passage));
+	const m = matchable(passage);
+	if (!m) return -1;
+	const whole = source.indexOf(m);
 	if (whole >= 0) return whole;
 	const words = passage.split(/\s+/).map(matchable).filter(Boolean);
 	const groups: string[] = [];
@@ -184,7 +190,9 @@ export function pageOf(source: string, passage: string): number | undefined {
  */
 export function withPageLinks(text: string, source: string, attachment: string): string {
 	const link = (quote: string, label: string) => {
-		const page = pageOf(source, quote.split(/\s*(?:\.\.\.|…|\[\s*(?:\.\.\.|…)\s*\])\s*/)[0]);
+		const parts = quote.split(/\s*(?:\.\.\.|…|\[\s*(?:\.\.\.|…)\s*\])\s*/).map((p) => p.replace(/\[[^\]]*\]/g, " "));
+		const first = parts.find((p) => matchable(p).length >= 12) ?? parts.find((p) => matchable(p).length > 0) ?? "";
+		const page = first ? pageOf(source, first) : undefined;
 		return page ? `([${label}](zotero://open-pdf/library/items/${attachment}?page=${page}))` : `(${label})`;
 	};
 	const PAGE = String.raw`\((pp?\.\s?\d+(?:\s?[-–]\s?\d+)?)\)`;

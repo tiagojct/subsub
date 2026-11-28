@@ -13,7 +13,7 @@ export type UsageEvent =
 	| { ev: "session"; mode: string; model?: string }
 	| { ev: "ask"; kind: string; words: number }
 	| { ev: "turn"; seconds: number; tools: number; error?: string }
-	| { ev: "change"; tool: string; approved: boolean };
+	| { ev: "change"; tool: string; approved: boolean; left_out?: number };
 
 export function usageFile(env: NodeJS.ProcessEnv = process.env): string {
 	return join(env.HOME ?? homedir(), ".subsub", "usage-log.jsonl");

@@ -5,20 +5,25 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { expand } from "./config.ts";
 import { dirName, NOTE_DIRS, type NoteDir, obsidianRoot, SETTINGS_DIR } from "./layout.ts";
-import { realish, within } from "./paths.ts";
+import { isSecret, realish, within } from "./paths.ts";
 
 /** Files that the Open button may hand to the system (never programs or scripts). */
 export const OPENABLE = new Set([".md", ".markdown", ".txt", ".pdf", ".bib", ".csv", ".qmd"]);
 
 /** A file inside the working folder or the Sub-Sub folder, judged by its real path, so a link cannot point outside. */
-export function allowedFile(raw: string, cwd: string, vault?: string): string | undefined {
+export function allowedFile(raw: string, cwd: string, vault?: string, envFile?: string): string | undefined {
 	// expand() resolves against the process folder: use it for "~" only.
 	const target = resolve(cwd, raw.startsWith("~") ? expand(raw) : raw);
 	const real = realish(target);
-	const inside = within(real, realish(cwd)) || Boolean(vault && within(real, realish(vault)));
+	if (isSecret(real, false, envFile)) return undefined;
+	const realCwd = realish(cwd);
+	// As in paths.ts: the home folder itself, or a folder above it (/), is not a working folder.
+	const inCwd = !within(realish(homedir()), realCwd) && within(real, realCwd);
+	const inside = inCwd || Boolean(vault && within(real, realish(vault)));
 	return inside && existsSync(target) && statSync(target).isFile() ? target : undefined;
 }
 

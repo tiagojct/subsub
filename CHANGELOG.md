@@ -2,6 +2,18 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
+## 1.3.0 (2026-11-28)
+
+Selective imports across all three views, plus fixes for safety gates, session state, quote links and approvals. Nothing on the Stability page changes.
+
+- Import preview (`subsub`, `subsub tui`, `subsub web`): in an import of two items or more, you can leave items out one by one before you approve (Space in the terminal, checkboxes in the browser). Sub-Sub previews and imports only the kept items, and tells the model which items you left out so it does not try them again.
+- Approvals and screens (`subsub` and `subsub tui`): when `/notes` or `/library` is open, an approval is drawn over the screen so a key typed in the search cannot answer an unseen approval; in `subsub tui`, a screen that finishes loading after an approval arrives no longer takes its keys.
+- Stopping a turn (`subsub`, `subsub tui`, `subsub web`): cancelling a turn while an approval or import-selection dialog is open closes the dialog and declines the change at once, instead of waiting for the RPC timeout.
+- Path and secret checks: custom provider files (`models.json`), the web session file (`web.json`) and the server settings file cannot be read by file or search tools or served by the web view; a local `starbuckDir` is protected from writes; starting in the home or root folder no longer treats the whole disk as an open working folder.
+- Literature notes: quotes that start with `...` or an `[...]` insertion link `(p. N)` to the quote's real PDF page instead of page 1, and empty normalized passages no longer match every note.
+- Sessions and library counts: switching or starting a conversation clears any pending per-minute retry timer, cached full texts and stale tool rows; in `subsub tui`, session-changing commands (`/new`, `/sessions`, `/model`, `/login`) wait while a turn is running; library counts refresh only after a Zotero write or `/undo`, and group libraries are searched concurrently without clobbering concurrent search queries.
+- Interface parity and Zotero server 0.9 tools: `/actions` fills the message box in `subsub web` and `subsub tui`; `/ai-statement` passes the cost-limit check without asking; Starbuck bibliography-fix approvals, `verify_fix_references` and note evidence labels match across English and European Portuguese; and the five tools of `zotero-local-mcp` 0.9 (`get_annotations`, `get_selected_items`, `show_in_zotero`, `export_markdown`, `get_job`) are on Sub-Sub's gate and label lists.
+
 ## 1.2.3 (2026-11-20)
 
 - Terminal (`subsub` and `subsub tui`): the approval dialog takes the place of the input box, under the conversation. It was a window over the conversation, and the text behind it showed at its sides and below it, which made it hard to read. It uses at most two thirds of the terminal, so the end of the conversation stays in view.

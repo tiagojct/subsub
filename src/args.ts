@@ -73,6 +73,7 @@ export function coerceArgs(original: Schema, input: Record<string, unknown>): Re
 export const CWD_PATH_ARGS: Record<string, string[]> = {
 	scholar_check_manuscript: ["path"],
 	scholar_export_bibliography: ["output_path"],
+	zotero_export_markdown: ["folder"],
 	verify_check_manuscript: ["path", "report_dir"],
 	verify_prepare_claims: ["path", "report_dir"],
 	verify_record_claims: ["path", "report_dir"],

@@ -155,10 +155,13 @@ export interface LibrarySearch {
 	error?: string;
 }
 
-/** What the extension sends as status texts: the state of the library and the answer to the last library search. */
+const MAX_FINDS = 16;
+
+/** What the extension sends as status texts: the state of the library and the answers to recent library searches. */
 export class Side {
 	state: unknown = null;
 	find: LibrarySearch | null = null;
+	readonly finds = new Map<string, LibrarySearch>();
 
 	/** Decode an extension_ui_request; tells which of the two it was, or undefined. */
 	take(ev: any): "state" | "find" | undefined {
@@ -175,7 +178,16 @@ export class Side {
 			return "state";
 		}
 		if (ev.statusKey === "subsub.find") {
-			this.find = decode();
+			const res = decode() as LibrarySearch | null;
+			this.find = res;
+			if (res && typeof res.q === "string") {
+				this.finds.delete(res.q);
+				if (this.finds.size >= MAX_FINDS) {
+					const oldest = this.finds.keys().next().value;
+					if (oldest !== undefined) this.finds.delete(oldest);
+				}
+				this.finds.set(res.q, res);
+			}
 			return "find";
 		}
 		return undefined;
@@ -186,7 +198,7 @@ export class Side {
 export async function findLibrary(agent: { request: Agent["request"] }, side: Side, q: string): Promise<LibrarySearch> {
 	if (!q) return { q, items: [] };
 	await agent.request({ type: "prompt", message: `/subsub-find ${q}` });
-	return side.find?.q === q ? side.find : { q, items: [] };
+	return side.finds.get(q) ?? (side.find?.q === q ? side.find : { q, items: [] });
 }
 
 function readText(path: string): string {

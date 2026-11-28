@@ -57,6 +57,7 @@ function fakePi() {
 	const sent: Array<{ text: string; opts: unknown }> = [];
 	const pi = {
 		sendUserMessage: (text: string, opts?: unknown) => { sent.push({ text, opts }); },
+		sendMessage: (msg: any, opts?: unknown) => { sent.push({ text: String(msg?.content ?? msg), opts }); },
 		registerTool: (t: any) => tools.push(t),
 		registerFlag: () => {},
 		flags: {} as Record<string, boolean>,
@@ -198,13 +199,25 @@ test("group libraries: the library search covers the groups, and a group item sa
 	assert.equal(itemRef({ key: "K2", library: "group:4242" }), "K2 in group:4242");
 	const { fp, bridge, ctx } = await setup();
 	const calls: Array<Record<string, unknown>> = [];
+	let activeFinds = 0;
+	let peakFinds = 0;
 	bridge.call = async (name: string, args: Record<string, unknown>) => {
 		calls.push({ name, ...args });
 		if (name === "zotero_status") return { isError: false, text: "{}", data: { zotero: "reachable" } };
 		if (name === "zotero_library_overview") return { isError: false, text: "{}", data: { items: 4 } };
-		if (name === "zotero_list_libraries") return { isError: false, text: "{}", data: { libraries: [{ library: "user", name: "My Library" }, { library: "group:4242", name: "Lung lab" }] } };
+		if (name === "zotero_list_libraries") {
+			return { isError: false, text: "{}", data: { libraries: [{ library: "user", name: "My Library" }, { library: "group:4242", name: "Lung lab" }, { library: "group:9999", name: "Cohort" }] } };
+		}
 		if (name === "zotero_find_items") {
-			const items = args.library ? [{ key: "GGGG1111", title: "Spirometry in the lab" }] : [{ key: "AAAA1111", citekey: "jacinto2025", title: "Spirometry" }];
+			activeFinds++;
+			peakFinds = Math.max(peakFinds, activeFinds);
+			await new Promise((r) => setTimeout(r, args.library === "group:4242" ? 15 : 5));
+			activeFinds--;
+			const items = args.library === "group:4242"
+				? [{ key: "GGGG1111", title: "Spirometry in the lab" }]
+				: args.library === "group:9999"
+					? [{ key: "GGGG2222", title: "Cohort study" }]
+					: [{ key: "AAAA1111", citekey: "jacinto2025", title: "Spirometry" }];
 			return { isError: false, text: "{}", data: { items } };
 		}
 		return { isError: false, text: "{}", data: {} };
@@ -214,8 +227,27 @@ test("group libraries: the library search covers the groups, and a group item sa
 	const rpc = { ...ctx, mode: "rpc", ui: { ...ctx.ui, setStatus: (k: string, v: string) => { if (k === "subsub.find") status = v; } } };
 	await fp.commands["subsub-find"].handler("spirometry", rpc);
 	const found = JSON.parse(status);
-	assert.deepEqual(found.items.map((i: any) => [i.key, i.library, i.group]), [["AAAA1111", undefined, undefined], ["GGGG1111", "group:4242", "Lung lab"]]);
+	assert.equal(peakFinds, 3, "user and group libraries are searched concurrently");
+	assert.deepEqual(found.items.map((i: any) => [i.key, i.library, i.group]), [
+		["AAAA1111", undefined, undefined],
+		["GGGG1111", "group:4242", "Lung lab"],
+		["GGGG2222", "group:9999", "Cohort"],
+	]);
 	assert.ok(calls.some((c) => c.name === "zotero_find_items" && c.library === "group:4242"));
+	// Concurrent RPC library searches keep each query's own answer.
+	const { Side, findLibrary } = await import("../src/rpc.ts");
+	const side = new Side();
+	const pending: Array<() => void> = [];
+	const rpcAgent = {
+		request: (cmd: any) => new Promise<any>((resolve) => {
+			const q = cmd.message.replace(/^\/subsub-find /, "");
+			side.take({ type: "extension_ui_request", method: "setStatus", statusKey: "subsub.find", statusText: JSON.stringify({ q, items: [{ key: q.toUpperCase() }] }) });
+			pending.push(() => resolve({}));
+			if (pending.length === 2) for (const fn of pending) fn();
+		}),
+	};
+	const [r1, r2] = await Promise.all([findLibrary(rpcAgent as any, side, "asthma"), findLibrary(rpcAgent as any, side, "copd")]);
+	assert.deepEqual([r1.items, r2.items], [[{ key: "ASTHMA" }], [{ key: "COPD" }]]);
 	// without groups, one search as before
 	calls.length = 0;
 	bridge.call = async (name: string, args: Record<string, unknown>) => (calls.push({ name, ...args }), { isError: false, text: "{}", data: name === "zotero_status" ? { zotero: "reachable" } : name === "zotero_list_libraries" ? { libraries: [{ library: "user" }] } : { items: [] } });
@@ -251,6 +283,7 @@ test("cost limit: a note at 80% once, then a question before each new request; c
 	assert.deepEqual(await input("hello"), { action: "handled" }, "a no stops the request");
 	assert.match(asked.at(-1)!.message, /\$1\.20.*\$1\.00/);
 	assert.deepEqual(await input("/subsub-refresh"), { action: "continue" }, "no question for a command that does not use the model");
+	assert.deepEqual(await input("/ai-statement"), { action: "continue" }, "/ai-statement does not use the model");
 	const yes = fakeCtx({ confirm: true });
 	yes.ctx.sessionManager.getEntries = ctx.sessionManager.getEntries;
 	assert.deepEqual(await fp.handlers.input[0]({ text: "go on" }, yes.ctx), { action: "continue" });
@@ -668,7 +701,15 @@ test("the mode's model: set in a new session (pi records its default model there
 test("secrets: reads of key files are refused, also in other case and by a grep of home", async () => {
 	const { toolCall } = await setup();
 	const home = homedir();
-	for (const [tool, path] of [["read", "~/.ssh/id_ed25519"], ["read", join(home, ".subsub", "agent", "auth.json")], ["grep", "~"], ["ls", "~/.ssh"]] as const) {
+	for (const [tool, path] of [
+		["read", "~/.ssh/id_ed25519"],
+		["read", join(home, ".subsub", "agent", "auth.json")],
+		["read", join(home, ".subsub", "agent", "models.json")],
+		["read", join(home, ".pi", "agent", "models.json")],
+		["read", join(home, ".subsub", "web.json")],
+		["grep", "~"],
+		["ls", "~/.ssh"],
+	] as const) {
 		assert.equal((await toolCall(tool, { path, pattern: "KEY" }))?.block, true, `${tool} ${path}`);
 	}
 	if (process.platform === "darwin" || process.platform === "win32") assert.equal((await toolCall("read", { path: "~/.SSH/id_ed25519" }))?.block, true, "case does not matter");
@@ -718,6 +759,43 @@ test("/undo previews, confirms and applies", async () => {
 	assert.match(asked.at(-1)!.message, /Undo tag_items: tag 1 items/);
 	assert.deepEqual(bridge.calls.map((c) => c.args.dry_run), [true, false]);
 	assert.ok(notes.at(-1)!.startsWith("Undone"));
+	// With the side channel on (subsub web / subsub tui), /undo and Zotero write tools refresh the library counts.
+	process.env.SUBSUB_TUI = "1";
+	try {
+		const fp2 = fakePi();
+		const b2 = new FakeBridge();
+		b2.responses.zotero_status = { isError: false, text: "", data: { zotero: "reachable" } };
+		await createSubsub(fp2.pi as any, { config: CFG, bridge: b2 as unknown as Bridge });
+		const statuses: string[] = [];
+		const rpc = { ...fakeCtx({ confirm: true }).ctx, mode: "rpc", ui: { ...fakeCtx({ confirm: true }).ctx.ui, setStatus: (k: string, v: string) => { if (k === "subsub.web") statuses.push(v); } } };
+		for (const h of fp2.handlers.session_start) await h({ reason: "startup" }, rpc);
+		await new Promise((r) => setTimeout(r, 10));
+		b2.calls.length = 0;
+		b2.responses.zotero_undo = { isError: false, text: "", data: { dry_run: true, would_change: 1, changes: [], undoing: { op: "tag_items", summary: "tag 1 items" }, applied: 1 } };
+		await fp2.commands.undo.handler("", rpc);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.ok(b2.calls.some((c) => c.name === "zotero_library_overview"), "/undo refreshes the library counts");
+		b2.calls.length = 0;
+		for (const h of fp2.handlers.tool_execution_end) await h({ toolName: "zotero_find_items", isError: false }, rpc);
+		for (const h of fp2.handlers.agent_end) await h({}, rpc);
+		assert.ok(!b2.calls.some((c) => c.name === "zotero_library_overview"), "read-only Zotero calls do not refresh");
+		for (const h of fp2.handlers.tool_execution_end) await h({ toolName: "zotero_tag_items", isError: false }, rpc);
+		for (const h of fp2.handlers.agent_end) await h({}, rpc);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.ok(b2.calls.some((c) => c.name === "zotero_library_overview"), "write Zotero calls refresh at turn end");
+	} finally {
+		delete process.env.SUBSUB_TUI;
+	}
+});
+
+test("session_start clears a pending rate-limit resume timer from the previous session", async (t) => {
+	const { fp, ctx } = await setup();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	for (const h of fp.handlers.message_end) await h({ message: { role: "assistant", stopReason: "error", errorMessage: "429 quota exceeded, retry in 5s" } }, ctx);
+	for (const h of fp.handlers.agent_end) await h({}, ctx);
+	for (const h of fp.handlers.session_start) await h({ reason: "resume" }, ctx);
+	t.mock.timers.tick(10_000);
+	assert.equal(fp.sent.length, 0, "a switched or new session does not resume the old turn");
 });
 
 test("/undo: a failure of the real run is a notice, not a crash", async () => {
@@ -951,6 +1029,160 @@ test("look: the footer, the theme of the mode, plain tool rows and the working i
 		assert.equal(off.resolver("zotero_find_items", () => "pi's own"), "pi's own");
 	} finally {
 		delete process.env.SUBSUB_CLI;
+	}
+});
+
+test("an import can be applied in part: the list, the smaller call, the check of its preview, and the note to the model", async () => {
+	const { choosable, keptPreview } = await import("../src/preview.ts");
+	const { ApprovalView, approvalLines, choosePrefill, parseChoose, keptIds } = await import("../src/dialogs.ts");
+	const { plain } = await import("../src/look.ts");
+	const rows: Record<string, any> = {
+		"10.1/a": { identifier: "10.1/a", citekey: "lai2026", item: "Lai 2026: AI in undergraduate medical education", has_abstract: true },
+		"10.1/b": { identifier: "10.1/b", citekey: "liu2024", item: "Liu 2024: ChatGPT across versions", has_abstract: false },
+		"10.1/c": { identifier: "10.1/c", citekey: "triola2024", item: "Triola 2024: Generative AI in medical education", has_abstract: true },
+	};
+	const full = { dry_run: true, would_import: Object.values(rows), skipped: { "10.1/x": "already in the library" }, errors: {} };
+
+	// Which previews offer a list: an import of two items or more, each with its own identifier.
+	const c = choosable("zotero_import_identifiers", full, "en")!;
+	assert.deepEqual(c.items.map((i) => i.id), ["10.1/a", "10.1/b", "10.1/c"]);
+	assert.equal(c.head, "3 item(s) would be imported:");
+	assert.match(c.items[1].line, /^liu2024  ChatGPT across versions  \(no abstract\)$/);
+	assert.match(c.tail, /Skipped: 1\n  10\.1\/x: already in the library/);
+	assert.equal(choosable("zotero_import_identifiers", { would_import: [rows["10.1/a"]] }), null, "one item: yes or no is enough");
+	assert.equal(choosable("zotero_import_identifiers", { would_import: [rows["10.1/a"], { citekey: "x" }] }), null, "a row without its identifier");
+	assert.equal(choosable("zotero_import_identifiers", { would_import: [rows["10.1/a"], rows["10.1/a"]] }), null, "an identifier twice");
+	assert.equal(choosable("zotero_tag_items", full), null, "only imports, for now");
+	assert.deepEqual((keptPreview(full, ["10.1/c", "10.1/a"]) as any).would_import.map((r: any) => r.identifier), ["10.1/a", "10.1/c"]);
+	assert.deepEqual((keptPreview(full, ["10.1/a"]) as any).skipped, {});
+
+	// The choose dialog of the RPC clients, both ways.
+	assert.deepEqual(parseChoose(choosePrefill(c)), c);
+	assert.equal(parseChoose("not json"), null);
+	assert.equal(parseChoose(JSON.stringify({ kind: "other", items: c.items })), null);
+	assert.deepEqual(keptIds('["10.1/c","10.1/zzz","10.1/a"]', ["10.1/a", "10.1/b", "10.1/c"]), ["10.1/a", "10.1/c"], "only what was offered, in the order offered");
+	assert.equal(keptIds("nonsense", ["10.1/a"]), null);
+
+	// The terminal list: down, Space leaves the second item out, y applies the rest.
+	let got: unknown[] = [];
+	let redraws = 0;
+	const view = new ApprovalView({ title: "Import?", body: "", lang: "en", paint: plain, choose: c, done: (...a) => (got = a), redraw: () => redraws++, now: () => 10_000, ignoreMs: 0 });
+	let screen = view.render(100).join("\n");
+	assert.match(screen, /› \[x\] lai2026/);
+	assert.match(screen, /y apply 3 of 3 {3}Space: leave out or take back {3}n or Esc: leave it as it is/);
+	view.handleInput("\x1b[B");
+	view.handleInput(" ");
+	screen = view.render(70).join("\n");
+	assert.match(screen, /› \[ \] liu2024/);
+	assert.match(screen, /y apply 2 of 3/);
+	view.handleInput("y");
+	assert.deepEqual(got, [true, ["10.1/a", "10.1/c"]]);
+	assert.equal(redraws, 2);
+	// Everything left out: y is a no.
+	const none = new ApprovalView({ title: "Import?", body: "", lang: "pt", paint: plain, choose: c, done: (...a) => (got = a), now: () => 10_000, ignoreMs: 0 });
+	for (const k of [" ", "\x1b[B", " ", "\x1b[B", " "]) none.handleInput(k);
+	assert.match(none.render(70).join("\n"), /s aplicar 0 de 3 {3}Espaço: excluir ou incluir/);
+	none.handleInput("s");
+	assert.deepEqual(got, [false]);
+	// A long list scrolls with the current item; every line fits.
+	const many = choosable("zotero_import_identifiers", { would_import: Array.from({ length: 30 }, (_, k) => ({ identifier: `10.1/${k}`, citekey: `k${k}`, item: `K 2020: A title that is long enough to wrap at forty columns number ${k}` })) })!;
+	const end = approvalLines({ title: "Import?", body: "", lang: "en", width: 40, paint: plain, bodyRows: 8, choose: { list: many, kept: new Set(many.items.map((i) => i.id)), cursor: 29 } });
+	assert.ok(end.lines.some((l) => /› \[x\] k29/.test(l)), "the current item is in view");
+	assert.ok(end.lines.every((l) => [...l].length <= 40));
+
+	// The hook: the kept identifiers alone are sent, after their own preview was checked; the model is told what was left out.
+	const run = async (opts: { look: boolean; tui?: boolean; answer?: unknown; answers?: unknown[]; identifiers?: string[]; drift?: boolean }) => {
+		if (opts.look) process.env.SUBSUB_CLI = "1";
+		if (opts.tui) process.env.SUBSUB_TUI = "1";
+		try {
+			const fp = fakePi();
+			const bridge = new FakeBridge();
+			bridge.tools.push({ server: "zotero", name: "import_identifiers", fullName: "zotero_import_identifiers", description: "d", inputSchema: { type: "object", properties: { identifiers: { type: "array", items: { type: "string" } }, dry_run: { type: "boolean", default: true } } } });
+			bridge.has = (n: string) => n === "zotero_import_identifiers" || TOOL_NAMES.includes(n);
+			let importCalls = 0;
+			bridge.call = async (name: string, args: Record<string, unknown>) => {
+				bridge.calls.push({ name, args });
+				if (name === "zotero_import_identifiers") importCalls++;
+				const ids = [...new Set((args.identifiers as string[]) ?? [])];
+				const would = ids.filter((i) => rows[i]).map((i) => (opts.drift && importCalls >= 2 && i === "10.1/a" ? { ...rows[i], has_abstract: false } : rows[i]));
+				return { isError: false, text: "{}", data: { dry_run: args.dry_run, would_import: would, skipped: ids.includes("10.1/x") ? { "10.1/x": "already in the library" } : {}, errors: {} } };
+			};
+			await createSubsub(fp.pi as any, { config: CFG, bridge: bridge as unknown as Bridge });
+			const base = fakeCtx({ confirm: true });
+			const th = { name: "dark", getFgAnsi: () => "\x1b[38;2;232;238;242m", getColorMode: () => "truecolor", fg: (_r: string, t: string) => t, strikethrough: (t: string) => t };
+			const shown: any[] = [];
+			const queue = opts.answers ? [...opts.answers] : undefined;
+			const nextAnswer = () => (queue ? queue.shift() : opts.answer);
+			const ctx: any = { ...base.ctx, mode: opts.look ? "tui" : "rpc", getContextUsage: () => undefined, ui: { ...base.ctx.ui, theme: th, getTheme: (n: string) => ({ name: n }), setTheme() {}, setHeader() {}, setFooter() {}, setTitle() {}, setWorkingIndicator() {}, setWidget() {},
+				custom: async (factory: Function) => {
+					const v = factory({ terminal: { rows: 30 }, requestRender() {} }, th, {}, () => {});
+					shown.push(v.render(80).join("\n"));
+					return nextAnswer();
+				},
+				editor: async (title: string, prefill: string) => {
+					shown.push({ title, prefill });
+					return nextAnswer() as string | undefined;
+				} } };
+			for (const h of fp.handlers.session_start) await h({ reason: "startup" }, ctx);
+			await fp.commands.librarian.handler("", ctx);
+			const input = { identifiers: opts.identifiers ?? ["10.1/a", "10.1/b", "10.1/x", "10.1/c"], dry_run: false };
+			const r = await fp.handlers.tool_call[0]({ toolName: "zotero_import_identifiers", toolCallId: "t1", input }, ctx);
+			const results = await Promise.all(fp.handlers.tool_result.map((h) => h({ toolCallId: "t1", toolName: "zotero_import_identifiers", isError: false, content: [{ type: "text", text: "imported" }] }, ctx)));
+			return { r, input, shown, calls: bridge.calls, note: results.find((x) => x?.content)?.content.at(-1)?.text, confirms: base.asked.length };
+		} finally {
+			delete process.env.SUBSUB_CLI;
+			delete process.env.SUBSUB_TUI;
+		}
+	};
+	const part = await run({ look: true, answer: ["10.1/a", "10.1/c"] });
+	assert.equal(part.r, undefined, "applied");
+	assert.match(part.shown[0], /\[x\] lai2026/);
+	assert.deepEqual(part.input.identifiers, ["10.1/a", "10.1/c"], "the identifier left out, and the skipped one, are not sent");
+	assert.deepEqual(part.calls.at(-1)!.args.identifiers, ["10.1/a", "10.1/c"]);
+	assert.equal(part.calls.at(-1)!.args.dry_run, true, "the smaller call was previewed before it runs");
+	assert.match(part.note, /left out 1 of the 3 items .*10\.1\/b/);
+	const all = await run({ look: true, answer: true });
+	assert.equal(all.r, undefined);
+	assert.deepEqual(all.input.identifiers, ["10.1/a", "10.1/b", "10.1/x", "10.1/c"], "all kept: the call as it was");
+	assert.equal(all.note, undefined);
+	for (const answer of [false, [], ["10.1/zzz"]]) assert.equal((await run({ look: true, answer })).r?.block, true, `${JSON.stringify(answer)} applies nothing`);
+	// subsub tui and the web view: the choose dialog over RPC.
+	const rpc = await run({ look: false, tui: true, answer: '["10.1/b"]' });
+	assert.equal(rpc.r, undefined);
+	assert.equal(parseChoose(rpc.shown[0].prefill)?.items.length, 3);
+	assert.deepEqual(rpc.input.identifiers, ["10.1/b"]);
+	assert.equal((await run({ look: false, tui: true, answer: undefined })).r?.block, true, "a cancel is a no");
+	// Another RPC client: pi's confirm, for all items.
+	const other = await run({ look: false, answer: undefined });
+	assert.equal(other.confirms, 1);
+	assert.deepEqual(other.input.identifiers, ["10.1/a", "10.1/b", "10.1/x", "10.1/c"]);
+	// Repeated identifiers in the model's call, and a preview that drifts after items were left out: the exclusion note still reaches the model.
+	const dup = await run({ look: true, identifiers: ["10.1/a", "10.1/a", "10.1/b"], answer: ["10.1/a"] });
+	assert.equal(dup.r, undefined);
+	assert.deepEqual(dup.input.identifiers, ["10.1/a"]);
+	const drifted = await run({ look: true, drift: true, answers: [["10.1/a"], true] });
+	assert.equal(drifted.r, undefined);
+	assert.equal(drifted.shown.length, 2, "re-asked after the preview drifted");
+	assert.deepEqual(drifted.input.identifiers, ["10.1/a"]);
+	assert.match(drifted.note, /left out 2 of the 3 items .*10\.1\/b, 10\.1\/c/);
+	// Aborting while a confirm or choose dialog is waiting resolves immediately as a decline, instead of stalling.
+	process.env.SUBSUB_TUI = "1";
+	try {
+		const fp = fakePi();
+		const bridge = new FakeBridge();
+		bridge.tools.push({ server: "zotero", name: "import_identifiers", fullName: "zotero_import_identifiers", description: "d", inputSchema: { type: "object", properties: { identifiers: { type: "array", items: { type: "string" } }, dry_run: { type: "boolean", default: true } } } });
+		bridge.has = (n: string) => n === "zotero_import_identifiers" || TOOL_NAMES.includes(n);
+		bridge.call = async () => ({ isError: false, text: "{}", data: { dry_run: true, would_import: [rows["10.1/a"], rows["10.1/b"]], skipped: {}, errors: {} } });
+		await createSubsub(fp.pi as any, { config: CFG, bridge: bridge as unknown as Bridge });
+		const ac = new AbortController();
+		const never = () => new Promise<never>(() => {});
+		const ctx: any = { ...fakeCtx().ctx, mode: "rpc", signal: ac.signal, ui: { ...fakeCtx().ctx.ui, confirm: never, editor: never } };
+		for (const h of fp.handlers.session_start) await h({ reason: "startup" }, ctx);
+		setTimeout(() => ac.abort(), 10);
+		const aborted = await fp.handlers.tool_call[0]({ toolName: "zotero_import_identifiers", toolCallId: "t-abort", input: { identifiers: ["10.1/a", "10.1/b"], dry_run: false } }, ctx);
+		assert.equal(aborted?.block, true, "an aborted choose dialog declines cleanly");
+	} finally {
+		delete process.env.SUBSUB_TUI;
 	}
 });
 
@@ -1308,6 +1540,16 @@ test("tui: Alt+N, Alt+L, Alt+A, Alt+M and the commands open the screens and fill
 	for (const c of "/new") await keys(c);
 	await keys("\r");
 	assert.ok(agent.requests.some((r) => r.type === "new_session"));
+	// While Sub-Sub is working, session-changing commands wait instead of switching mid-turn.
+	agent.requests.length = 0;
+	agent.emit({ type: "agent_start" });
+	for (const c of "/new") await keys(c);
+	await keys("\r");
+	assert.ok(!agent.requests.some((r) => r.type === "new_session"));
+	assert.match(screen(), /Wait until Sub-Sub finishes/);
+	agent.emit({ type: "agent_settled" });
+	agent.emit({ type: "extension_ui_request", id: "ed1", method: "set_editor_text", text: "/lit " });
+	assert.equal(app.editorText(), "/lit ", "set_editor_text fills the editor");
 	await app.stop();
 });
 
@@ -1374,6 +1616,35 @@ test("tui: /login saves a key or another provider and restarts pi; /resume lists
 	assert.match(screen(), /asthma in children/);
 	await keys("\x1b");
 	await app.stop();
+});
+
+test("tui: an import with a list: Space leaves an item out, y sends the kept ids, n sends nothing", async () => {
+	const { TuiApp } = await import("../src/tui.ts");
+	const { loadPalette } = await import("../src/tui-view.ts");
+	const { UNICODE } = await import("../src/skin.ts");
+	const { choosePrefill } = await import("../src/dialogs.ts");
+	const term = fakeTerminal(100, 30);
+	const agent = fakeAgent({ get_state: { model: { id: "m" }, sessionFile: "/s/1.jsonl" }, get_messages: { messages: [] }, get_commands: { commands: [] } });
+	const app = new TuiApp({ terminal: term as any, agent: agent as any, version: "0.22.0", lang: "en", cwd: "/vault", palette: (b) => loadPalette(join(import.meta.dirname, "..", "themes"), b, "dark", "truecolor"), glyphs: UNICODE, reduceMotion: true });
+	const screen = () => strip(app.tui.getScreenLines().join("\n"));
+	const keys = async (...k: string[]) => { for (const x of k) { term.input(x); await tick(15); } await tick(150); };
+	await app.start();
+	const prefill = choosePrefill({ head: "2 item(s) would be imported:", items: [{ id: "10.1/a", line: "lai2026  AI in medical education" }, { id: "10.1/b", line: "liu2024  ChatGPT across versions" }], tail: "" });
+	agent.emit({ type: "extension_ui_request", id: "e1", method: "editor", title: "Sub-Sub: apply import_identifiers?", prefill });
+	await tick(700);
+	assert.match(screen(), /› \[x\] lai2026/);
+	assert.doesNotMatch(screen(), /subsub-choose/, "the list, not its JSON");
+	await keys(" ", "y");
+	assert.deepEqual(agent.written.filter((w: any) => w.id === "e1").map((w: any) => w.value), ['["10.1/b"]']);
+	agent.emit({ type: "extension_ui_request", id: "e2", method: "editor", title: "Sub-Sub: apply import_identifiers?", prefill });
+	await tick(700);
+	await keys("n");
+	assert.deepEqual(agent.written.filter((w: any) => w.id === "e2").map((w: any) => w.cancelled), [true]);
+	// An editor dialog that is not a list stays a text field.
+	agent.emit({ type: "extension_ui_request", id: "e3", method: "editor", title: "Notes", prefill: "{not a list" });
+	await tick(150);
+	assert.match(screen(), /\{not a list/);
+	await app.stop?.();
 });
 
 test("tui: a screen that opens late does not take the keys of a waiting approval", async () => {
@@ -2014,6 +2285,13 @@ test("web: the notes pane reads notes in the Sub-Sub folder only; wikilinks find
 	assert.equal(allowedFile("Literature/none.md", vault), undefined, "missing");
 	assert.equal(allowedFile("Literature", vault), undefined, "a folder");
 	assert.equal(allowedFile(join(vault, "Literature", "smith2021.md"), "/elsewhere", vault), join(vault, "Literature", "smith2021.md"), "the Sub-Sub folder from another working folder");
+	assert.equal(allowedFile(join(vault, "Literature", "smith2021.md"), homedir()), undefined, "the home folder itself is not an open working folder");
+	assert.equal(allowedFile(join(vault, "Literature", "smith2021.md"), "/"), undefined, "the root folder is not an open working folder");
+	writeFileSync(join(vault, "secret.env"), "KEY=1");
+	assert.equal(allowedFile("secret.env", vault, vault, join(vault, "secret.env")), undefined, "secret files are never served");
+	const { buildPolicy, judgePath } = await import("../src/paths.ts");
+	const sbPolicy = buildPolicy({ vault, cwd: vault, serverDir: join(dir, "srv"), starbuckDir: join(vault, "starbuck"), packageDir: join(dir, "pkg") });
+	assert.equal(judgePath(join(vault, "starbuck", "pyproject.toml"), sbPolicy).ok, false, "starbuckDir is protected");
 	assert.equal(wikilinkTarget("smith2021", vault), join(vault, "Literature", "smith2021.md"));
 	assert.equal(wikilinkTarget("nobody", vault), undefined);
 	const rels = listNotes(vault).map((n) => n.rel.replaceAll("\\", "/"));
@@ -2033,6 +2311,8 @@ test("words: the terminal reads the web view's actions, suggestions and tool nam
 	assert.equal(w.SUGGESTIONS.researcher.length, 3);
 	assert.equal(toolWord(w, "en", "zotero_find_items"), "search the library");
 	assert.equal(toolWord(w, "pt", "zotero_find_items"), w.TOOLS.pt.find_items);
+	assert.equal(toolWord(w, "en", "verify_fix_references"), "fix references");
+	assert.equal(toolWord(w, "pt", "verify_fix_references"), "corrigir referências");
 	assert.equal(toolWord(w, "en", "mystery_tool"), "mystery_tool");
 	assert.deepEqual(Object.keys(w.TOOLS.en).sort(), Object.keys(w.TOOLS.pt).sort());
 	// The approval titles of the terminal are those of the web view.
@@ -2042,6 +2322,8 @@ test("words: the terminal reads the web view's actions, suggestions and tool nam
 	assert.equal(dialogTitle(w, "pt", "Sub-Sub: aplicar tag_items?"), "Confirmar: etiquetar itens?");
 	assert.equal(dialogTitle(w, "en", "Sub-Sub: apply tag_items? (the library changed; this is the new preview)"), "Tag items? (the library changed; this is the new preview)");
 	assert.equal(dialogTitle(w, "en", "Sub-Sub: undo?"), "Undo this change?");
+	assert.equal(dialogTitle(w, "en", "Sub-Sub: let Starbuck change the bibliography of paper.qmd?"), "Let Starbuck change the bibliography of paper.qmd?");
+	assert.equal(dialogTitle(w, "pt", "Sub-Sub: deixar o Starbuck alterar a bibliografia de paper.qmd?"), "Deixar o Starbuck alterar a bibliografia de paper.qmd?");
 	assert.equal(dialogTitle(w, "en", "Sub-Sub: something else"), "something else");
 	assert.equal(dialogTitle(undefined, "en", "Sub-Sub: apply tag_items?"), "apply tag_items?", "without the words, the title keeps its words");
 });
@@ -2269,6 +2551,8 @@ test("literature notes: quotes must be in the full text", async () => {
 	assert.ok(appearsIn(sourceOf(full), "predicts asthma attacks in adults with type 2 inflammation"));
 	assert.equal(pageOf(sourceOf(full), "type 2 inflammation (Table 2). We studied"), 2, "the page of the PDF where the quote starts");
 	assert.equal(pageOf(sourceOf(full), "predicts asthma attacks in adults with type 2 inflammation"), 1);
+	assert.equal(appearsIn(sourceOf(full), ""), false, "an empty passage is never found");
+	assert.equal(pageOf(sourceOf(full), "[]"), undefined);
 	// Two passages of one page joined into one quote, without a mark for the omission: missing.
 	assert.ok(!appearsIn(sourceOf(full), "Fractional exhaled nitric oxide predicts asthma attacks. We studied 120 adults"));
 	assert.ok(!appearsIn(sourceOf("Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho."), "alpha beta gamma delta epsilon zeta pi rho"), "a skipped stretch on the same page");
@@ -2289,8 +2573,20 @@ test("literature notes: quotes must be in the full text", async () => {
 	assert.equal(await toolCall("write", { path: "/vault/Literature/jacinto2026.md", content: note('- "nitric oxide predicts asthma attacks in adults" (p. 1)') }), undefined);
 	assert.equal(bridge.calls.filter((c) => c.name === "zotero_get_fulltext").length, 1, "the full text is read once per session");
 	// A quote's "(p. N)" becomes a link to its page of the PDF in Zotero; the label stays as written.
-	const linked = withPageLinks('- "type 2 inflammation (Table 2). We studied 120 adults" (p. 5)\n> Fractional exhaled nitric oxide predicts asthma attacks (p. 4)\n- "a sentence that the paper does not have" (p. 9)', sourceOf(full), "ATT00001");
+	const linked = withPageLinks(
+		[
+			'- "type 2 inflammation (Table 2). We studied 120 adults" (p. 5)',
+			'- "... type 2 inflammation (Table 2). We studied 120 adults" (p. 6)',
+			'- "[In adults,] type 2 inflammation (Table 2). We studied 120 adults" (p. 7)',
+			"> Fractional exhaled nitric oxide predicts asthma attacks (p. 4)",
+			'- "a sentence that the paper does not have" (p. 9)',
+		].join("\n"),
+		sourceOf(full),
+		"ATT00001",
+	);
 	assert.match(linked, /adults" \(\[p\. 5\]\(zotero:\/\/open-pdf\/library\/items\/ATT00001\?page=2\)\)/);
+	assert.match(linked, /\(\[p\. 6\]\(zotero:\/\/open-pdf\/library\/items\/ATT00001\?page=2\)\)/, "a leading ellipsis links to the quote's real page, not page 1");
+	assert.match(linked, /\(\[p\. 7\]\(zotero:\/\/open-pdf\/library\/items\/ATT00001\?page=2\)\)/, "an editorial insertion in brackets is ignored when locating the page");
 	assert.match(linked, /asthma attacks \(\[p\. 4\]\(zotero:\/\/open-pdf\/library\/items\/ATT00001\?page=1\)\)$/m);
 	assert.match(linked, /does not have" \(p\. 9\)$/, "a quote that is not found keeps its plain page");
 	const { toolCall: call3, bridge: b3 } = await setup();

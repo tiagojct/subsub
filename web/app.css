@@ -858,6 +858,13 @@ body > p.empty { text-align: center; color: var(--muted); padding: 30vh 1rem 0; 
 .preview .rem { color: var(--muted); background: none; text-decoration: line-through; text-decoration-thickness: 1px; }
 /* A removal is struck through: madder stays the Librarian's colour. */
 
+/* An approval with a list: each item has a box; an item left out is struck through. */
+.preview.pick { display: flex; flex-direction: column; gap: 0.15rem; max-height: 55vh; overflow: auto; }
+.preview.pick label { display: flex; gap: 0.6rem; align-items: baseline; cursor: pointer; }
+.preview.pick label.out span { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.preview.pick .pick-head { margin-bottom: 0.25rem; }
+.preview.pick .pick-tail { margin-top: 0.4rem; white-space: pre-wrap; }
+
 .modal-buttons { display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
 .modal-buttons button { min-width: 5.5rem; }
 /* Long choices (the reasons of /read) read better as a list than as a row of buttons. */

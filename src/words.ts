@@ -60,6 +60,7 @@ export function dialogTitle(w: Words | undefined, lang: "en" | "pt", title: stri
 	else if ((m = raw.match(/^(?:run|executar) (\S+)\?$/))) out = t("run", toolWord(w, lang, m[1]));
 	else if (raw === "undo?" || raw === "anular?") out = typeof s.undoAsk === "string" ? s.undoAsk : undefined;
 	else if ((m = raw.match(/^(?:write the Starbuck report to|escrever o relatório do Starbuck em) (.+)\?$/))) out = t("starbuckReport", m[1]);
+	else if ((m = raw.match(/^(?:let Starbuck change the bibliography of|deixar o Starbuck alterar a bibliografia de) (.+)\?$/))) out = t("starbuckFix", m[1]);
 	else if ((m = raw.match(/^(write|edit) (.+)\?$/))) out = t("write", m[2]);
 	return out ? upper(out) + (note ? note[2] : "") : all;
 }

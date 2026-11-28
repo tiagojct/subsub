@@ -91,6 +91,66 @@ function importLabel(r: Obj): string {
 	return `${r.citekey}  ${m[1]}${m[1].length >= SERVER_TITLE_CUT ? "..." : ""}`;
 }
 
+function importLine(r: Obj, w: (typeof WORDS)[Lang]): string {
+	return `${importLabel(r)}${r.has_abstract ? "" : `  ${w.noAbstract}`}`;
+}
+
+/** The skipped identifiers and the errors of a preview, as lines. */
+function problems(p: Obj, w: (typeof WORDS)[Lang]): string[] {
+	const lines: string[] = [];
+	const skipped = p.skipped as Obj | undefined;
+	if (skipped && typeof skipped === "object" && Object.keys(skipped).length) {
+		lines.push(`${w.skipped}: ${Object.keys(skipped).length}`);
+		lines.push(...list(Object.entries(skipped).map(([k, v]) => `  ${k}: ${s(v, 70)}`), w).slice(0, 5));
+	}
+	const errors = p.errors as Obj | undefined;
+	if (errors && typeof errors === "object" && Object.keys(errors).length) {
+		lines.push(`${w.errors}: ${Object.keys(errors).length}`);
+		lines.push(...Object.entries(errors).slice(0, 5).map(([k, v]) => `  ${k}: ${s(v, 70)}`));
+	}
+	return lines;
+}
+
+/** One item of a preview that the user can leave out: the value that names it in the tool's input, and its line in the preview. */
+export interface Choice {
+	id: string;
+	line: string;
+}
+
+/** A preview whose items can be left out one by one: the line above the items, the items, and the lines below them. */
+export interface Choosable {
+	head: string;
+	items: Choice[];
+	tail: string;
+}
+
+/**
+ * The items of a preview that the user can leave out before it is applied, or null. For now only an import of two items or more: each
+ * row of the preview names the identifier it came from, and that identifier is an entry of the tool's `identifiers`.
+ */
+export function choosable(tool: string, preview: unknown, lang: Lang = "en"): Choosable | null {
+	if (tool !== "zotero_import_identifiers" || !preview || typeof preview !== "object") return null;
+	const p = preview as Obj;
+	if (!Array.isArray(p.would_import)) return null;
+	const rows = objs(p.would_import);
+	// Every row must name its identifier, once: otherwise what is left out could not be told apart, and nothing is offered.
+	if (rows.length < 2 || rows.length !== p.would_import.length) return null;
+	const ids = rows.map((r) => r.identifier);
+	if (!ids.every((id): id is string => typeof id === "string" && id.length > 0) || new Set(ids).size !== ids.length) return null;
+	const w = WORDS[lang];
+	return { head: w.wouldImport(rows.length), items: rows.map((r, i) => ({ id: ids[i], line: importLine(r, w) })), tail: problems(p, w).join("\n") };
+}
+
+/**
+ * The preview that the kept items alone should give: their rows, in the same order, and no skipped identifiers or errors (those came from
+ * the identifiers that are no longer in the call). Applying is allowed only when the server's preview of the smaller call is the same.
+ */
+export function keptPreview(preview: unknown, keep: string[]): unknown {
+	const p = preview as Obj;
+	const set = new Set(keep);
+	return { ...p, would_import: objs(p.would_import).filter((r) => set.has(r.identifier as string)), skipped: {}, errors: {} };
+}
+
 /** What will be written: shown whole up to a large limit, and the rest is counted, never silently cut. */
 function whole(v: unknown, w: (typeof WORDS)[Lang], n = 3000): string {
 	const t = typeof v === "string" ? v : (JSON.stringify(v) ?? ""); // undefined: a field the server left out
@@ -166,9 +226,7 @@ export function formatPreview(tool: string, preview: unknown, lang: Lang = "en")
 		lines.push(w.wouldImport(p.would_import.length));
 		lines.push(
 			...list(
-				objs(p.would_import).map(
-					(r) => `${importLabel(r)}${r.has_abstract ? "" : `  ${w.noAbstract}`}`,
-				),
+				objs(p.would_import).map((r) => importLine(r, w)),
 				w,
 			),
 		);
@@ -213,16 +271,7 @@ export function formatPreview(tool: string, preview: unknown, lang: Lang = "en")
 		if (p.summary || p.note_preview) lines.push(whole(p.summary ?? p.note_preview, w));
 		if (p.link) lines.push(`${w.link}: ${p.link}`);
 	}
-	const skipped = p.skipped as Obj | undefined;
-	if (skipped && typeof skipped === "object" && Object.keys(skipped).length) {
-		lines.push(`${w.skipped}: ${Object.keys(skipped).length}`);
-		lines.push(...list(Object.entries(skipped).map(([k, v]) => `  ${k}: ${s(v, 70)}`), w).slice(0, 5));
-	}
-	const errors = p.errors as Obj | undefined;
-	if (errors && typeof errors === "object" && Object.keys(errors).length) {
-		lines.push(`${w.errors}: ${Object.keys(errors).length}`);
-		lines.push(...Object.entries(errors).slice(0, 5).map(([k, v]) => `  ${k}: ${s(v, 70)}`));
-	}
+	lines.push(...problems(p, w));
 	if (!lines.length) lines.push(s(p, 1500));
 	return lines.join("\n");
 }
