@@ -85,43 +85,103 @@ export function flatProps(kind: string, date: string, noteTypes: Record<string, 
 }
 
 /**
- * The text with props at the end of its front matter, or with a front matter block at the start
- * when it has none. The line breaks of the text (LF or CRLF) stay.
+ * True when text can be the type of a kind of note: one line, written as it is after "type:" in a
+ * front matter line. No quote at its ends, no ": " or " #" (YAML reads them as syntax), no
+ * leading or trailing blanks.
+ */
+export function isTypeValue(text: string): boolean {
+	return text === text.trim() && /^[^\r\n]+$/.test(text) && !/^["'“”‘’]|["'“”‘’]$/.test(text) && !/(?:^|\s)#|:(?:\s|$)/.test(text);
+}
+
+/** An empty front matter block: the opening --- line and the closing --- line, nothing between. */
+const EMPTY_FRONT = /^---\r?\n---(?:\r?\n|$)/;
+
+/**
+ * The front matter of a text: where its lines start (after the opening --- line) and its lines.
+ * An empty block (---, ---) is a front matter with no lines. Undefined when the text has none.
+ */
+function frontOf(text: string): { at: number; front: string; empty: boolean } | undefined {
+	const front = frontMatter(text);
+	if (front !== undefined) return { at: text.indexOf("\n") + 1, front, empty: false };
+	return EMPTY_FRONT.test(text) ? { at: text.indexOf("\n") + 1, front: "", empty: true } : undefined;
+}
+
+/**
+ * The text with the properties of props in its front matter, or with a front matter block at the
+ * start when it has none. A property that the front matter already has (its line, and the lines of
+ * its value) is replaced where it stands, so the key is never there twice; the others are added at
+ * the end. A second call changes nothing. The line breaks of the text (LF or CRLF) stay.
  */
 export function withFlatProps(text: string, props: string): string {
 	const lines = props.replace(/\r?\n$/, "").split(/\r?\n/);
-	const front = frontMatter(text);
-	if (front === undefined) {
+	const found = frontOf(text);
+	if (!found) {
 		const nl = text.includes("\r\n") ? "\r\n" : "\n";
 		return `---${nl}${lines.join(nl)}${nl}---${nl}${text}`;
 	}
-	// The front matter starts after the line break of the opening --- line.
-	const end = text.indexOf("\n") + 1 + front.length;
 	const nl = text.startsWith("---\r\n") ? "\r\n" : "\n";
-	return `${text.slice(0, end)}${nl}${lines.join(nl)}${text.slice(end)}`;
+	const wanted = new Map(lines.map((line) => [/^([^\s:]+):/.exec(line)?.[1] ?? line, line]));
+	const old = found.front ? found.front.split(/\r?\n/) : [];
+	const out: string[] = [];
+	const done = new Set<string>();
+	for (let i = 0; i < old.length; i++) {
+		const key = /^([^\s:]+):/.exec(old[i])?.[1];
+		if (key === undefined || !wanted.has(key)) {
+			out.push(old[i]);
+			continue;
+		}
+		// The lines of a value that goes on (indented, or a list) leave with it.
+		while (i + 1 < old.length && /^(?:[ \t]|- )/.test(old[i + 1])) i++;
+		if (!done.has(key)) out.push(wanted.get(key)!);
+		done.add(key);
+	}
+	for (const [key, line] of wanted) if (!done.has(key)) out.push(line);
+	const rest = text.slice(found.at + found.front.length);
+	return `${text.slice(0, found.at)}${out.join(nl)}${found.empty ? nl : ""}${rest}`;
 }
+
+/** Each kind of note with its type from noteTypes, the working kinds, and a block to copy. */
+function kindsHelp(noteTypes: Record<string, string>): string {
+	const pairs = NOTE_KINDS.map((kind) => `${kind}: ${typeFor(kind, noteTypes)}`).join(", ");
+	return [
+		`Kinds of note and their types: ${pairs}. A working file whose name starts with subsub- uses one of: ${WORK_KINDS.join(", ")} (type: note).`,
+		"A literature-note or reading-note also has citekey, year and url. Example of a synthesis:",
+		"---",
+		`type: ${typeFor("synthesis", noteTypes)}`,
+		"subsub: synthesis",
+		"date: YYYY-MM-DD",
+		"---",
+	].join("\n");
+}
+
+/** The ending of a reason about a value that is there and wrong. */
+const setTo = (value: string) => ` Set it to ${value} and write the note again.`;
 
 /**
  * Why a new note in the root of a flat folder cannot be written as it is, or undefined when it can.
  * The first rule that fails gives the reason: a front matter, a subsub kind, the type of that kind,
- * a date, and for a note about one item its citekey, year and url.
+ * a date, and for a note about one item its citekey, year and url. A missing property ends with
+ * "Add it and write the note again."; a wrong value ends with "Set it to ... and write the note again."
  */
 export function checkFlatNote(text: string, noteTypes: Record<string, string>): string | undefined {
-	const front = frontMatter(text);
-	if (front === undefined) {
-		return `This note has no front matter. A note in a flat Sub-Sub folder starts with front matter that has "type" (from noteTypes), "subsub" (the kind of note: ${NOTE_KINDS.join(", ")}) and "date" (YYYY-MM-DD).${AGAIN}`;
+	const found = frontOf(text);
+	if (!found) {
+		if (/^---\r?\n/.test(text)) return `The front matter of this note has no closing ---: the line after the last property must be ---.${AGAIN}`;
+		return `This note has no front matter. A note in a flat Sub-Sub folder starts with front matter that has "type" (from noteTypes), "subsub" (the kind of note) and "date" (YYYY-MM-DD).\n${kindsHelp(noteTypes)}\n${AGAIN.trim()}`;
 	}
-	const kinds = `${NOTE_KINDS.join(", ")}. A working file whose name starts with subsub- uses one of: ${WORK_KINDS.join(", ")}`;
+	const front = found.front;
 	const kind = field(front, "subsub");
-	if (!kind) return `The front matter needs "subsub" with the kind of note: ${kinds}.${AGAIN}`;
-	if (!isNoteKind(kind) && !isWorkKind(kind)) return `"subsub: ${kind}" is not a note kind. Use one of: ${kinds}.${AGAIN}`;
+	if (!kind) return `The front matter needs "subsub", the kind of note.\n${kindsHelp(noteTypes)}\n${AGAIN.trim()}`;
+	if (!isNoteKind(kind) && !isWorkKind(kind)) {
+		return `"subsub: ${kind}" is not a note kind.\n${kindsHelp(noteTypes)}\n${setTo("one of these kinds").trim()}`;
+	}
 	const expected = typeFor(kind, noteTypes);
 	const type = field(front, "type");
 	if (!type) return `The front matter needs "type: ${expected}" for a note with "subsub: ${kind}".${AGAIN}`;
-	if (type !== expected) return `The front matter has "type: ${type}", but a note with "subsub: ${kind}" needs "type: ${expected}".${AGAIN}`;
+	if (type !== expected) return `The front matter has "type: ${type}", but a note with "subsub: ${kind}" needs "type: ${expected}".${setTo(`"type: ${expected}"`)}`;
 	const date = field(front, "date");
 	if (!date) return `The front matter needs "date: YYYY-MM-DD", the day the note is written.${AGAIN}`;
-	if (!DATE.test(date)) return `The front matter has "date: ${date}", but the date is written YYYY-MM-DD.${AGAIN}`;
+	if (!DATE.test(date)) return `The front matter has "date: ${date}", but the date is written YYYY-MM-DD.${setTo("the day the note is written, as YYYY-MM-DD,")}`;
 	if (SOURCE_KINDS.includes(kind)) {
 		const missing = ["citekey", "year", "url"].filter((name) => !field(front, name));
 		if (missing.length) {

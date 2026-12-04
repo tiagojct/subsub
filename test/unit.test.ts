@@ -3331,9 +3331,54 @@ test("flat: withFlatProps adds the properties to the front matter, or a front ma
 	assert.equal(checkFlatNote(withFlatProps("# T\n", props), FLAT_DEFAULT), undefined);
 });
 
+test("flat: withFlatProps replaces the type, subsub and date lines that exist and adds the others", async () => {
+	const { checkFlatNote, withFlatProps } = await import("../src/flat.ts");
+	const props = "type: note\nsubsub: synthesis\ndate: 2026-12-04\n";
+	// all three there: each line is replaced where it stands
+	assert.equal(
+		withFlatProps("---\ntype: idea\ncitekey: a\nsubsub: review\ndate: 2025-01-01\ntags: [x]\n---\nBody\n", props),
+		"---\ntype: note\ncitekey: a\nsubsub: synthesis\ndate: 2026-12-04\ntags: [x]\n---\nBody\n",
+	);
+	// some there: the missing ones are added at the end, in the order of props
+	assert.equal(
+		withFlatProps("---\ncreated: 2026-12-04\ndate: 2026-01-01\n---\nBody\n", props),
+		"---\ncreated: 2026-12-04\ndate: 2026-12-04\ntype: note\nsubsub: synthesis\n---\nBody\n",
+	);
+	// a second call changes nothing
+	for (const text of ["# T\n", "---\ncitekey: a\n---\nB\n", "---\ntype: x\n---\nB\n", "---\n---\nB\n", "---\r\ndate: 1\r\n---\r\nB\r\n"]) {
+		const once = withFlatProps(text, props);
+		assert.equal(withFlatProps(once, props), once, JSON.stringify(text));
+		assert.equal(checkFlatNote(once, FLAT_DEFAULT), undefined, JSON.stringify(text));
+	}
+	// a value of more than one line goes with its line; a repeated key becomes one line
+	assert.equal(
+		withFlatProps("---\ntype:\n  - a\n  - b\ncitekey: a\nsubsub: x\nsubsub: y\n---\nB\n", props),
+		"---\ntype: note\ncitekey: a\nsubsub: synthesis\ndate: 2026-12-04\n---\nB\n",
+	);
+	assert.equal(withFlatProps("---\ntype: x\n- a\n- b\ncitekey: a\n---\n", props), "---\ntype: note\ncitekey: a\nsubsub: synthesis\ndate: 2026-12-04\n---\n");
+	// other keys, and keys that only start like these, stay
+	assert.equal(
+		withFlatProps("---\ntypeface: serif\ndated: 1\nsubsubs: 2\n  type: nested\nproject:\n  date: 2020-01-01\n---\n", props),
+		"---\ntypeface: serif\ndated: 1\nsubsubs: 2\n  type: nested\nproject:\n  date: 2020-01-01\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n",
+	);
+	// CRLF
+	assert.equal(
+		withFlatProps("---\r\ntype: x\r\ncitekey: a\r\n---\r\nBody\r\n", props),
+		"---\r\ntype: note\r\ncitekey: a\r\nsubsub: synthesis\r\ndate: 2026-12-04\r\n---\r\nBody\r\n",
+	);
+	// an empty block is filled, not followed by a second block
+	assert.equal(withFlatProps("---\n---\n# T\n", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n# T\n");
+	assert.equal(withFlatProps("---\n---", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---");
+	assert.equal(withFlatProps("---\r\n---\r\nB", props), "---\r\ntype: note\r\nsubsub: synthesis\r\ndate: 2026-12-04\r\n---\r\nB");
+	assert.equal(withFlatProps("---\n\n---\n# T\n", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n# T\n", "a blank line is an empty block too");
+});
+
 test("flat: checkFlatNote gives the first reason in order, each with the value to use", async () => {
 	const { checkFlatNote } = await import("../src/flat.ts");
-	const end = / Add it and write the note again\.$/;
+	const end = /Add it and write the note again\.$/;
+	const set = /Set it to [^\n]* and write the note again\.$/;
+	const pairs = "literature-note: source, reading-note: source, synthesis: note, review: note, reading-list: note, comparison: note, digest: note, extraction-sheet: note, ai-statement: note, gaps: note";
+	const example = (type: string) => `\n---\ntype: ${type}\nsubsub: synthesis\ndate: YYYY-MM-DD\n---\n`;
 	const note = (lines: string[]) => `---\n${lines.join("\n")}\n---\n# Body\n`;
 	const source = ["type: source", "subsub: literature-note", "date: 2026-12-04", "citekey: smith2021", "year: 2021", "url: https://doi.org/10.1/x"];
 	// 1 front matter
@@ -3342,17 +3387,38 @@ test("flat: checkFlatNote gives the first reason in order, each with the value t
 	assert.match(r!, /type/);
 	assert.match(r!, /subsub/);
 	assert.match(r!, /date/);
+	assert.ok(r!.includes(pairs), "each kind with its type");
+	assert.ok(r!.includes(example("note")), "a block to copy");
+	assert.match(r!, /citekey, year and url/);
 	assert.match(r!, end);
+	r = checkFlatNote("# Body\n", { ...FLAT_DEFAULT, synthesis: "idea", "literature-note": "paper" });
+	assert.ok(r!.includes("literature-note: paper, reading-note: source, synthesis: idea, review: note"), "the types come from the map");
+	assert.ok(r!.includes(example("idea")));
+	assert.ok(checkFlatNote("# Body\n", {})!.includes(pairs), "a map without the kinds gives the defaults");
 	assert.match(checkFlatNote("", FLAT_DEFAULT)!, /no front matter/);
 	assert.match(checkFlatNote("Intro\n\n---\n\nText\n", FLAT_DEFAULT)!, /no front matter/, "a rule in the body is not a front matter");
 	// 2 subsub: missing, unknown
 	r = checkFlatNote(note(["type: note", "date: 2026-12-04"]), FLAT_DEFAULT);
 	assert.match(r!, /"subsub"/);
-	assert.match(r!, /literature-note, reading-note, synthesis, review, reading-list, comparison, digest, extraction-sheet, ai-statement, gaps/);
+	assert.ok(r!.includes(pairs));
+	assert.match(r!, /settings, tag-review, import-queue/, "the working kinds");
+	assert.ok(r!.includes(example("note")));
 	assert.match(r!, end);
-	r = checkFlatNote(note(["type: note", "subsub: essay", "date: 2026-12-04"]), FLAT_DEFAULT);
+	r = checkFlatNote(note(["type: note", "subsub: essay", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "idea" });
 	assert.match(r!, /"subsub: essay" is not a note kind/);
-	assert.match(r!, end);
+	assert.ok(r!.includes("synthesis: idea"));
+	assert.ok(r!.includes(example("idea")));
+	assert.match(r!, set, "a wrong value is replaced");
+	assert.doesNotMatch(r!, end);
+	// an empty block is a front matter without properties; an unclosed block is a front matter without its end
+	assert.match(checkFlatNote("---\n---\n# Body\n", FLAT_DEFAULT)!, /needs "subsub"/);
+	assert.match(checkFlatNote("---\r\n---", FLAT_DEFAULT)!, /needs "subsub"/);
+	for (const unclosed of ["---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n\n# Body\n", "---\r\ntype: note\r\n", "---\n"]) {
+		r = checkFlatNote(unclosed, FLAT_DEFAULT);
+		assert.match(r!, /no closing ---/, JSON.stringify(unclosed));
+		assert.match(r!, end);
+		assert.doesNotMatch(r!, /no front matter/);
+	}
 	assert.equal(checkFlatNote(note(["type: note", "subsub: tag-review", "date: 2026-12-04"]), FLAT_DEFAULT), undefined, "a working kind is allowed");
 	// rule order: subsub before type
 	assert.match(checkFlatNote(note(["type: wrong", "date: x"]), FLAT_DEFAULT)!, /"subsub"/);
@@ -3364,7 +3430,8 @@ test("flat: checkFlatNote gives the first reason in order, each with the value t
 	r = checkFlatNote(note(["type: source", "subsub: synthesis", "date: 2026-12-04"]), FLAT_DEFAULT);
 	assert.match(r!, /has "type: source"/);
 	assert.match(r!, /needs "type: note"/);
-	assert.match(r!, end);
+	assert.match(r!, /Set it to "type: note" and write the note again\.$/);
+	assert.doesNotMatch(r!, /Add it/, "the line is there: replace it");
 	r = checkFlatNote(note(["type: note", "subsub: synthesis", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "idea" });
 	assert.match(r!, /needs "type: idea"/);
 	assert.equal(checkFlatNote(note(["type: idea", "subsub: synthesis", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "idea" }), undefined);
@@ -3380,7 +3447,8 @@ test("flat: checkFlatNote gives the first reason in order, each with the value t
 		r = checkFlatNote(note(["type: note", "subsub: synthesis", `date: ${bad}`]), FLAT_DEFAULT);
 		assert.match(r!, new RegExp(`has "date: ${bad.replace(/[/]/g, "\\/")}"`), bad);
 		assert.match(r!, /YYYY-MM-DD/);
-		assert.match(r!, end);
+		assert.match(r!, set);
+		assert.doesNotMatch(r!, /Add it/);
 	}
 	assert.equal(checkFlatNote(note(["type: note", "subsub: synthesis", "date: 2026-12-04 "]), FLAT_DEFAULT), undefined, "field() trims trailing blanks");
 	// 5 a source note needs citekey, year and url
@@ -3481,6 +3549,13 @@ test("config: noteTypes merges into the default map, and a wrong value names the
 	assert.equal(message({ noteTypes: { synthesis: 3 } }), expected(file), "a value that is not a string");
 	assert.equal(message({ noteTypes: { synthesis: "" } }), expected(file), "a blank type would never pass the check");
 	assert.equal(message({ noteTypes: { synthesis: "a\nb" } }), expected(file), "one line only");
+	// a type is a plain value in a front matter line: no quote at its ends, no ": " or " #" (YAML would read them as syntax)
+	for (const bad of ['"idea"', "'idea'", '"idea', "idea'", " 'idea' ", "“idea”", "idea: one", "idea:", "idea #1", "#idea", "a\t#b", "a:\tb"]) {
+		assert.equal(message({ noteTypes: { synthesis: bad } }), expected(file), JSON.stringify(bad));
+	}
+	for (const good of ["idea", "Idea note", "my-type", "a:b", "idea (1)", "it's", "C#", "type_2"]) {
+		assert.equal(load({ noteTypes: { synthesis: good } }).noteTypes.synthesis, good, JSON.stringify(good));
+	}
 	assert.equal(message({ noteTypes: { tag_review: "note" } }), expected(file));
 	assert.equal(message({ noteTypes: { "tag-review": "note" } }), expected(file), "a working kind is always a note and is not mapped");
 	assert.equal(message({ noteTypes: JSON.parse('{"__proto__": "x"}') }), expected(file));
