@@ -2867,6 +2867,48 @@ test("layout lower: the prompt adds Folder names only in the lower style", async
 	assert.doesNotMatch(systemAddition("researcher", { ...CFG, vault: g }, "/elsewhere"), /# Folder names/);
 });
 
+test("systemAddition: flat layout paragraph", async () => {
+	const { NOTE_KINDS, typeFor } = await import("../src/flat.ts");
+	const flat = flatNotesFolder();
+	const res = systemAddition("researcher", { ...CFG, vault: flat }, "/elsewhere");
+	assert.match(res, /# Folder names\n\nThis Sub-Sub folder is flat: every file is in its root, with no subfolders\./);
+	for (const part of ["literature-note: source", "synthesis: note", "subsub-import-queue.md", "A literature review has the kind review."]) assert.ok(res.includes(part), part);
+	// the mapping: one `kind: type` line for each kind, in NOTE_KINDS order
+	const mapping = NOTE_KINDS.map((k) => `${k}: ${typeFor(k, CFG.noteTypes)}`).join("\n");
+	assert.ok(res.includes(`The kinds and their type:\n${mapping}\nA literature review has the kind review.\nWorking files (subsub-...) have type: note`), "the mapping, then the review line, then the working files");
+	// the whole paragraph, as the brief of the task gives it (the heading and the body are two parts, like the lowercase paragraph)
+	const body = res.indexOf("This Sub-Sub folder is flat");
+	const section = res.slice(res.indexOf("# Folder names"), res.indexOf("\n\n", body));
+	assert.equal(
+		section,
+		[
+			"# Folder names",
+			"",
+			"This Sub-Sub folder is flat: every file is in its root, with no subfolders. Read the folder names in the prompts this way:",
+			"- Inbox/ and Zotero/: the root, and the file name starts with subsub- (Inbox/Zotero import queue.md is subsub-import-queue.md; Inbox/Zotero tag review NN.md is subsub-tag-review-NN.md; Inbox/Literature alerts YYYY-MM-DD.md is subsub-alerts-YYYY-MM-DD.md; Inbox/Copy request <x>.md is subsub-copy-request-<x>.md; Inbox/Zotero topic proposal.md is subsub-topic-proposal.md; Inbox/Zotero tag mapping.md is subsub-tag-mapping.md; Zotero/Zotero tags.md is subsub-tags.md; Zotero/Zotero agent.md is subsub-agent.md; Zotero/Literature alerts.md is subsub-alerts.md).",
+			"- Literature/, Syntheses/ and Research/: the root, with a plain name.",
+			"- Research/.plans/<slug>.md is subsub-plan-<slug>.md; Research/.plans/<slug>-screening.md is subsub-screening-<slug>.md; Research/.plans/<slug>-screened.ris is subsub-screened-<slug>.ris.",
+			"Name each new file in lowercase with hyphens, no accents and no underscores. A dated note is YYYY-MM-DD-slug.md. A literature or reading note is named by its citekey.",
+			"Every new file has, in its front matter: type, subsub (the kind of note) and date (YYYY-MM-DD, today). The kinds and their type:",
+			mapping,
+			"A literature review has the kind review.",
+			"Working files (subsub-...) have type: note and the kind tag-review, import-queue, alerts, copy-request, feedback, topic-proposal, tag-mapping, plan or screening. A literature-note or reading-note also has citekey, year and url (the DOI link, or the Zotero link when there is no DOI). These rules replace any type: line in the other instructions.",
+			'Never replace a note that is already in the folder and was not written by Sub-Sub. To add to it, edit it and append a section headed "## YYYY-MM-DD Sub-Sub".',
+		].join("\n"),
+	);
+	// the user's own types
+	const own = systemAddition("researcher", { ...CFG, vault: flat, noteTypes: { ...DEFAULT_NOTE_TYPES, "literature-note": "paper", synthesis: "map" } }, "/elsewhere");
+	assert.ok(own.includes("\nliterature-note: paper\nreading-note: source\nsynthesis: map\nreview: note\n"));
+	// no flat paragraph in the folder layouts
+	const title = mkdtempSync(join(tmpdir(), "subsub-prompt-"));
+	mkdirSync(join(title, "Inbox"));
+	const lower = mkdtempSync(join(tmpdir(), "subsub-prompt-"));
+	mkdirSync(join(lower, "inbox"));
+	assert.doesNotMatch(systemAddition("researcher", { ...CFG, vault: title }, "/elsewhere"), /flat/);
+	assert.doesNotMatch(systemAddition("researcher", { ...CFG, vault: lower }, "/elsewhere"), /This Sub-Sub folder is flat|subsub-import-queue/);
+	for (const d of [flat, title, lower]) rmSync(d, { recursive: true, force: true });
+});
+
 test("layout lower: moves, mixed folders, an empty sub-sub folder, a date before an underscore", async () => {
 	const { dirName, layoutStyle, leftBehind, noteName, planMoves } = await import("../src/layout.ts");
 	const root = mkdtempSync(join(tmpdir(), "subsub-fix-"));
@@ -4192,9 +4234,9 @@ test("extraction sheets: the instruction in a flat folder names the sheet in the
 	const flat = { noteTypes: { ...DEFAULT_NOTE_TYPES } };
 	const t = readInstruction({ ...base, question: "q1", flat });
 	assert.match(t, /a new sheet <slug>-extraction\.md in the root of the Sub-Sub folder/);
-	assert.match(t, /Front matter: type: note, subsub: extraction-sheet, date: 2026-12-04, title, question: "q1"\./);
-	assert.doesNotMatch(t, /Research\/|created:|type: extraction-sheet/);
-	assert.match(readInstruction({ ...base, question: "q1", flat: { noteTypes: { "extraction-sheet": "idea" } } }), /Front matter: type: idea, subsub: extraction-sheet, date: 2026-12-04, title/, "the user's type for the kind");
+	assert.match(t, /Front matter: type: note, subsub: extraction-sheet, date: 2026-12-04, created: 2026-12-04, title, question: "q1"\./, "created stays where it is written today");
+	assert.doesNotMatch(t, /Research\/|type: extraction-sheet/);
+	assert.match(readInstruction({ ...base, question: "q1", flat: { noteTypes: { "extraction-sheet": "idea" } } }), /Front matter: type: idea, subsub: extraction-sheet, date: 2026-12-04, created: 2026-12-04, title/, "the user's type for the kind");
 	assert.match(readInstruction({ ...base, sheet: "feno-extraction.md", flat }), /the sheet feno-extraction\.md: read it first/);
 	// the folder layouts: the text as it was
 	assert.ok(
@@ -4291,6 +4333,7 @@ test("flat folder: /ai-statement, /feedback and /read write and name notes the f
 	const { ctx, notes } = fakeCtx({ cwd: flat });
 	const local = new Date();
 	const today = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+	assert.doesNotMatch((fp.commands.feedback as any).description, /Inbox/, "the description names no folder: it fits every layout");
 	await fp.commands["ai-statement"].handler("reading notes", ctx);
 	const ai = readFileSync(join(flat, `${today}-ai-use-statement.md`), "utf8");
 	assert.match(ai, new RegExp(`^---\\ntype: idea\\nsubsub: ai-statement\\ndate: ${today}\\n---\\n## Use of AI tools`));
@@ -4318,8 +4361,29 @@ test("flat folder: /ai-statement, /feedback and /read write and name notes the f
 	assert.doesNotMatch(fp.sent[0].text, new RegExp(`${basenameOf(flat)}/feno`), "no folder name in the reference");
 	ctx.ui.select = async (_title: string, options: string[]) => { choices.push(options); return options.at(-1); };
 	await fp.commands.read.handler("extract smith2026", ctx);
-	assert.match(fp.sent[1].text, new RegExp(`a new sheet <slug>-extraction\\.md in the root[\\s\\S]*type: note, subsub: extraction-sheet, date: ${today}, title, question: "q"`));
+	assert.match(fp.sent[1].text, new RegExp(`a new sheet <slug>-extraction\\.md in the root[\\s\\S]*type: note, subsub: extraction-sheet, date: ${today}, created: ${today}, title, question: "q"`));
 	rmSync(flat, { recursive: true, force: true });
+});
+
+test("/read: the reading-note rule in a flat folder names the note in the root and its front matter; the folder layouts keep their text", async () => {
+	const { readInstruction } = await import("../src/read.ts");
+	const base = { ref: "smith2026", date: "2026-12-04" };
+	const flat = { noteTypes: { ...DEFAULT_NOTE_TYPES } };
+	for (const purpose of ["background", "fact", "extract", "critique"] as const) {
+		const t = readInstruction({ ...base, purpose, fact: "the dose", question: "q1", flat });
+		assert.match(t, /- The note is <citekey>\.md in the root of the Sub-Sub folder\./, purpose);
+		assert.match(t, /Front matter: type: source, subsub: reading-note, date: 2026-12-04, citekey, year, url \(the DOI link, or the Zotero link when there is no DOI\)/, purpose);
+		assert.ok(t.includes(`purpose: ${purpose}`), purpose);
+		assert.doesNotMatch(t, /Literature\/<citekey>|type: reading-note/, purpose);
+		assert.match(t, /If the note exists, do not overwrite it: add a section "## Reading 2026-12-04: /);
+	}
+	assert.match(readInstruction({ ...base, purpose: "background", flat: { noteTypes: { "reading-note": "paper" } } }), /Front matter: type: paper, subsub: reading-note, date: 2026-12-04,/, "the user's type for the kind");
+	// the folder layouts: the line as it was
+	assert.ok(
+		readInstruction({ ...base, purpose: "background" }).includes(
+			'- The note is Literature/<citekey>.md in the Sub-Sub folder, with the front matter of a literature note from the shared rules plus type: reading-note and purpose: background; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading 2026-12-04: background" at the end with edit, with the content below one heading level lower.',
+		),
+	);
 });
 
 function readdirSyncSorted(dir: string): string[] {

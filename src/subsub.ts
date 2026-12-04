@@ -52,7 +52,7 @@ import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts"
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
 import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
 import { flatGateOn, layoutStyle } from "./layout.ts";
-import { changePreview, checkFlatNote, noteDate, subsubKindOf } from "./flat.ts";
+import { changePreview, checkFlatNote, localDate, noteDate, subsubKindOf } from "./flat.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
 import { activeTools, duplicateServerTool, gateKind, NO_GATE, SERVER_PREFIXES, toolsFor, unavailableReason, outboundProblem } from "./roles.ts";
@@ -775,8 +775,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			if (!verdict.ok && verdict.refuse) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
 			const note = basename(target);
 			if (!verdict.ok && verdict.userNote && name === "write") {
-				const now = new Date();
-				const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+				const today = localDate();
 				return { block: true, reason: `${note} is ${user}'s own note. Do not replace it. To add to it, use edit and append a section at the end headed "## ${today} Sub-Sub"; ${user} sees the change and decides.` };
 			}
 			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal, policy.flat?.root);
@@ -1216,7 +1215,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	});
 
 	pi.registerCommand("feedback", {
-		description: "Sub-Sub: a draft bug report or idea in Inbox/, to read and post on GitHub yourself; Sub-Sub sends nothing  [what happened]",
+		description: "Sub-Sub: a draft bug report or idea in the Sub-Sub folder, to read and post on GitHub yourself; Sub-Sub sends nothing  [what happened]",
 		handler: async (args, ctx) => {
 			const base = cfg.vault ?? ctx.cwd;
 			const date = noteDate(base);

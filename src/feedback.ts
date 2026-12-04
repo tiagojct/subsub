@@ -1,5 +1,5 @@
 /**
- * /feedback: a draft bug report or idea in the Inbox, for the user to read and post on GitHub.
+ * /feedback: a draft bug report or idea in the Sub-Sub folder (Inbox/ in the folder layouts), for the user to read and post on GitHub.
  * Sub-Sub sends nothing: the user decides what to share. The home and Sub-Sub folders, email
  * addresses and keys are taken out before the draft is written.
  */

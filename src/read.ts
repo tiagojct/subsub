@@ -86,7 +86,7 @@ function depth(r: ReadRequest): string[] {
 			const sheet = r.sheet
 				? `the sheet ${r.sheet}: read it first for its columns, then add the row under its table with edit.`
 				: r.flat
-					? `a new sheet <slug>-extraction.md in the root of the Sub-Sub folder (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: type: ${typeFor("extraction-sheet", r.flat.noteTypes)}, subsub: extraction-sheet, date: ${r.date}, title, question: "${r.question}". ${table}`
+					? `a new sheet <slug>-extraction.md in the root of the Sub-Sub folder (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: type: ${typeFor("extraction-sheet", r.flat.noteTypes)}, subsub: extraction-sheet, date: ${r.date}, created: ${r.date}, title, question: "${r.question}". ${table}`
 					: `a new sheet Research/<slug> extraction.md (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: title, question: "${r.question}", type: extraction-sheet, created: ${r.date}. ${table}`;
 			return [
 				"Depth: the methods and the results (the full text when there is one).",
@@ -116,6 +116,9 @@ function depth(r: ReadRequest): string[] {
  * message folded under its first line, so the user sees what they asked for.
  */
 export function readInstruction(r: ReadRequest): string {
+	const noteRule = r.flat
+		? `- The note is <citekey>.md in the root of the Sub-Sub folder. Front matter: type: ${typeFor("reading-note", r.flat.noteTypes)}, subsub: reading-note, date: ${r.date}, citekey, year, url (the DOI link, or the Zotero link when there is no DOI), the other properties of a literature note from the shared rules (not their type), and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`
+		: `- The note is Literature/<citekey>.md in the Sub-Sub folder, with the front matter of a literature note from the shared rules plus type: reading-note and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`;
 	return [
 		`/read ${r.purpose} ${r.ref}`,
 		"",
@@ -129,7 +132,7 @@ export function readInstruction(r: ReadRequest): string {
 		"Rules:",
 		"- State no results, effect sizes, summaries or conclusions, in the note or in the chat. Quote the paper and ask; the user writes the answers.",
 		"- Copy quotes word for word from what you read, and mark every omission with [...]. After each quote give its place: (p. N) only with evidence: full text (Sub-Sub links it to that page of the PDF), otherwise the section (Abstract, Methods, Results).",
-		`- The note is Literature/<citekey>.md in the Sub-Sub folder, with the front matter of a literature note from the shared rules plus type: reading-note and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`,
+		noteRule,
 		'- Start with "## Why I am reading this" (the reason, in the user\'s words when they gave them) and end with one line "Next step:" (what to read or do next).',
 		"",
 		...depth(r),
