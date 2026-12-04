@@ -463,9 +463,11 @@ function renderNoteList() {
 	// One group per folder (Inbox, Literature, ...), newest first inside each, as the server sorts them.
 	const groups = new Map();
 	for (const n of list) {
-		const [folder, ...rest] = n.rel.split(/[\\/]/);
+		const parts = n.rel.split(/[\\/]/);
+		// A flat folder keeps its notes in the root: rel is a file name, with no folder, and the notes share one group with no heading.
+		const [folder, name] = parts.length > 1 ? [parts[0], parts.slice(1).join("/")] : ["", parts[0]];
 		if (!groups.has(folder)) groups.set(folder, []);
-		groups.get(folder).push({ ...n, name: rest.join("/").replace(/\.md$/i, "") || folder });
+		groups.get(folder).push({ ...n, name: name.replace(/\.md$/i, "") });
 	}
 	body.replaceChildren(
 		list.length
@@ -476,7 +478,7 @@ function renderNoteList() {
 						el(
 							"section",
 							{},
-							el("h3", { text: folder }),
+							folder ? el("h3", { text: folder }) : null,
 							el(
 								"ul",
 								{},

@@ -5,6 +5,11 @@
  * no results: /lit-note is the note that Sub-Sub writes for you.
  */
 
+import { readdirSync } from "node:fs";
+import { basename } from "node:path";
+import { typeFor } from "./flat.ts";
+import { dirName, layoutStyle } from "./layout.ts";
+
 /** The reasons to read, with the labels of the choice (English, Portuguese). */
 export const PURPOSES = {
 	background: ["Background: is it worth reading? (title and abstract, keep or drop)", "Contexto: vale a pena ler? (título e resumo, manter ou pôr de parte)"],
@@ -25,6 +30,27 @@ export interface ReadRequest {
 	sheet?: string;
 	/** extract: the review question of a new sheet. */
 	question?: string;
+	/** Set in a flat folder: the sheet is in the root and its front matter has the properties of the flat layout. */
+	flat?: { noteTypes: Record<string, string> };
+}
+
+/**
+ * The extraction sheets in the Sub-Sub folder, by name. Folder layouts: the names in Research/ that end
+ * " extraction.md" or "-extraction.md". A flat folder: the names in the root that end "-extraction.md".
+ */
+export function extractionSheets(base: string): string[] {
+	const flat = layoutStyle(base) === "flat";
+	try {
+		return readdirSync(dirName(base, "Research")).filter((f) => f.endsWith("-extraction.md") || (!flat && f.endsWith(" extraction.md"))).sort();
+	} catch {
+		// No Research folder yet: the first sheet is a new one.
+		return [];
+	}
+}
+
+/** The sheet as the instruction names it: relative to the Sub-Sub folder. A flat folder has no folder in it. */
+export function extractionSheetRef(base: string, name: string): string {
+	return layoutStyle(base) === "flat" ? name : `${basename(dirName(base, "Research"))}/${name}`;
 }
 
 /** "/read extract smith2026" -> purpose and reference; the first word is a purpose only when it is one exactly. */
@@ -56,9 +82,12 @@ function depth(r: ReadRequest): string[] {
 				"If the paper does not say it, write that you did not find it and where you looked.",
 			];
 		case "extract": {
+			const table = "Then a table with the columns | Study | Question | Design | Population | Setting | Outcome | Main finding |.";
 			const sheet = r.sheet
 				? `the sheet ${r.sheet}: read it first for its columns, then add the row under its table with edit.`
-				: `a new sheet Research/<slug> extraction.md (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: title, question: "${r.question}", type: extraction-sheet, created: ${r.date}. Then a table with the columns | Study | Question | Design | Population | Setting | Outcome | Main finding |.`;
+				: r.flat
+					? `a new sheet <slug>-extraction.md in the root of the Sub-Sub folder (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: type: ${typeFor("extraction-sheet", r.flat.noteTypes)}, subsub: extraction-sheet, date: ${r.date}, title, question: "${r.question}". ${table}`
+					: `a new sheet Research/<slug> extraction.md (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: title, question: "${r.question}", type: extraction-sheet, created: ${r.date}. ${table}`;
 			return [
 				"Depth: the methods and the results (the full text when there is one).",
 				'Under "## Extraction": for each field below, the passage that answers it, quoted with its place, then an empty line "Your answer:".',

@@ -4,12 +4,12 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { expand } from "./config.ts";
-import { dirName, NOTE_DIRS, type NoteDir, obsidianRoot, SETTINGS_DIR } from "./layout.ts";
-import { isSecret, realish, within } from "./paths.ts";
+import { dirName, FLAT_PREFIX, layoutStyle, NOTE_DIRS, type NoteDir, obsidianRoot, SETTINGS_DIR } from "./layout.ts";
+import { isSecret, ownedBySubsub, realish, within } from "./paths.ts";
 
 /** Files that the Open button may hand to the system (never programs or scripts). */
 export const OPENABLE = new Set([".md", ".markdown", ".txt", ".pdf", ".bib", ".csv", ".qmd"]);
@@ -27,15 +27,67 @@ export function allowedFile(raw: string, cwd: string, vault?: string, envFile?: 
 	return inside && existsSync(target) && statSync(target).isFile() ? target : undefined;
 }
 
-/** The note a [[wikilink]] names: the first <folder>/<name>.md in the Sub-Sub folder, as Obsidian would find it. */
+/**
+ * The note a [[wikilink]] names: the first <folder>/<name>.md in the Sub-Sub folder, as Obsidian would find it.
+ * In a flat folder: <name>.md in the root, when it exists (a name with a path in it is not a link name).
+ */
 export function wikilinkTarget(name: string, root: string): string | undefined {
 	const file = name.endsWith(".md") ? name : `${name}.md`;
+	if (layoutStyle(root) === "flat") {
+		const flat = join(root, file);
+		return !/[\\/]/.test(name) && existsSync(flat) ? flat : undefined;
+	}
 	return ["", ...[...NOTE_DIRS, SETTINGS_DIR].map((d) => basename(dirName(root, d as NoteDir)))].map((d) => join(root, d, file)).find((f) => existsSync(f));
 }
 
-/** The notes in the Sub-Sub folders, newest first (dot folders such as Research/.plans left out). */
-export function listNotes(root: string, max = 300): Array<{ path: string; rel: string; modified: number }> {
-	const out: Array<{ path: string; rel: string; modified: number }> = [];
+interface NoteEntry {
+	path: string;
+	rel: string;
+	modified: number;
+}
+
+/**
+ * The notes of a flat folder: the .md files in the root (no subfolders) whose name starts with subsub- (any case)
+ * or whose front matter has a Sub-Sub kind (ownedBySubsub, a read of the first 8 KB). The names are checked first,
+ * and the front matter only of files that are still needed to fill `max`, newest first. A link that points outside
+ * the root, a link that leads nowhere and anything that is not a regular file (folders, pipes) are left out.
+ */
+function listFlatNotes(root: string, max: number): NoteEntry[] {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(root, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	const realRoot = realish(root);
+	const found: Array<NoteEntry & { named: boolean }> = [];
+	for (const e of entries) {
+		if (!e.name.endsWith(".md") || e.name.startsWith(".") || e.isDirectory()) continue;
+		const path = join(root, e.name);
+		try {
+			if (e.isSymbolicLink() && !within(realish(path), realRoot)) continue;
+			const st = statSync(path);
+			if (st.isFile()) found.push({ path, rel: e.name, modified: st.mtimeMs, named: e.name.toLowerCase().startsWith(FLAT_PREFIX) });
+		} catch {
+			// A link that leads nowhere, or a file removed while the list is made: not a note to show.
+		}
+	}
+	found.sort((a, b) => b.modified - a.modified);
+	const out: NoteEntry[] = [];
+	for (const f of found) {
+		if (out.length >= max) break;
+		if (f.named || ownedBySubsub(f.path)) out.push({ path: f.path, rel: f.rel, modified: f.modified });
+	}
+	return out;
+}
+
+/**
+ * The notes in the Sub-Sub folders, newest first (dot folders such as Research/.plans left out). In a flat folder
+ * the notes are the Sub-Sub files in the root (listFlatNotes); rel is the file name.
+ */
+export function listNotes(root: string, max = 300): NoteEntry[] {
+	if (layoutStyle(root) === "flat") return listFlatNotes(root, max);
+	const out: NoteEntry[] = [];
 	for (const d of [...NOTE_DIRS, SETTINGS_DIR].map((x) => basename(dirName(root, x as NoteDir)))) {
 		let names: string[] = [];
 		try {

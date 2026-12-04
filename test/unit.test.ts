@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, utimesSync, writeFileSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -4089,3 +4089,242 @@ test("flat gate: a Starbuck report in the vault root is asked, and the question 
 	assert.match(asked[0].message, /it is the root of the flat Sub-Sub folder/);
 	rmSync(dir, { recursive: true, force: true });
 });
+
+// ---------------------------------------------------------------- flat layout: notes written by code, the notes list and wikilinks
+
+/** A flat folder that also holds a user's note, an owned note, a Templates/ folder and a hidden file. */
+function flatNotesFolder() {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "subsub-flat-notes-")));
+	writeFileSync(join(root, "subsub-agent.md"), "# Rules\n");
+	writeFileSync(join(root, "subsub-import-queue.md"), "# Queue\n");
+	writeFileSync(join(root, "SUBSUB-Alerts.md"), "# Alerts\n");
+	writeFileSync(join(root, "2026-12-01-review.md"), "---\ntype: note\nsubsub: review\ndate: 2026-12-01\n---\n# Review\n");
+	writeFileSync(join(root, "smith2021.md"), "---\ntitle: Smith 2021\n---\n# Smith\n");
+	writeFileSync(join(root, "odd.md"), "---\nsubsub: not-a-kind\n---\n# Odd\n");
+	writeFileSync(join(root, "notes.txt"), "---\nsubsub: review\n---\n");
+	writeFileSync(join(root, ".hidden.md"), "---\nsubsub: review\n---\n");
+	mkdirSync(join(root, "Templates"));
+	writeFileSync(join(root, "Templates", "t.md"), "---\nsubsub: review\n---\n# T\n");
+	return root;
+}
+
+test("listNotes in a flat folder: the root's Sub-Sub files only, by name or by front matter, newest first", async () => {
+	const { listNotes } = await import("../src/files.ts");
+	const root = flatNotesFolder();
+	mkdirSync(join(root, "dir.md"));
+	const times: Record<string, number> = { "subsub-agent.md": 1, "subsub-import-queue.md": 5, "SUBSUB-Alerts.md": 3, "2026-12-01-review.md": 4 };
+	for (const [name, t] of Object.entries(times)) utimesSync(join(root, name), t, t);
+	const got = listNotes(root);
+	assert.deepEqual(got.map((n) => n.rel), ["subsub-import-queue.md", "2026-12-01-review.md", "SUBSUB-Alerts.md", "subsub-agent.md"]);
+	assert.deepEqual(got.map((n) => n.path), got.map((n) => join(root, n.rel)));
+	assert.ok(got.every((n) => typeof n.modified === "number"));
+	assert.deepEqual(listNotes(root, 2).map((n) => n.rel), ["subsub-import-queue.md", "2026-12-01-review.md"], "max");
+	assert.deepEqual(listNotes(join(root, "none")), [], "a folder that is not there");
+	rmSync(root, { recursive: true, force: true });
+});
+
+test("listNotes in a flat folder: a user note with no subsub kind, a big user note and a long front matter are left out; links out of the root, folders and pipes are skipped", async () => {
+	const { listNotes } = await import("../src/files.ts");
+	const root = flatNotesFolder();
+	const outside = realpathSync(mkdtempSync(join(tmpdir(), "subsub-flat-out-")));
+	writeFileSync(join(outside, "theirs.md"), "---\nsubsub: review\n---\n# theirs\n");
+	// 5 MB of the user's own text under a front matter that has no subsub property
+	writeFileSync(join(root, "big.md"), `---\ntitle: Big\n---\n${"word ".repeat(1_000_000)}`);
+	// a front matter whose closing --- is past the first 8 KB: not Sub-Sub's (the bounded read)
+	writeFileSync(join(root, "long.md"), `---\ntitle: Long\nnote: ${"x".repeat(9000)}\nsubsub: review\n---\n# L\n`);
+	if (process.platform !== "win32") {
+		symlinkSync(join(outside, "theirs.md"), join(root, "out-link.md"));
+		symlinkSync(join(outside, "theirs.md"), join(root, "subsub-out-link.md"));
+		symlinkSync(join(root, "2026-12-01-review.md"), join(root, "in-link.md"));
+		symlinkSync(join(root, "gone.md"), join(root, "subsub-dangling.md"));
+		symlinkSync(join(root, "Templates"), join(root, "subsub-folder-link.md"));
+		const { execFileSync } = await import("node:child_process");
+		execFileSync("mkfifo", [join(root, "subsub-pipe.md")]);
+		execFileSync("mkfifo", [join(root, "pipe.md")]);
+	}
+	mkdirSync(join(root, "subsub-dir.md"));
+	const rels = listNotes(root).map((n) => n.rel).sort();
+	const expected = ["2026-12-01-review.md", "SUBSUB-Alerts.md", "subsub-agent.md", "subsub-import-queue.md", ...(process.platform !== "win32" ? ["in-link.md"] : [])].sort();
+	assert.deepEqual(rels, expected);
+	rmSync(root, { recursive: true, force: true });
+	rmSync(outside, { recursive: true, force: true });
+});
+
+test("listNotes: a folder with subfolders keeps the folder behaviour, also with a flat marker in it", async () => {
+	const { listNotes } = await import("../src/files.ts");
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "subsub-mixed-notes-")));
+	mkdirSync(join(root, "Literature"));
+	writeFileSync(join(root, "Literature", "a.md"), "a");
+	writeFileSync(join(root, "subsub-agent.md"), "# Rules\n");
+	writeFileSync(join(root, "subsub-queue.md"), "q");
+	assert.deepEqual(listNotes(root).map((n) => n.rel), [join("Literature", "a.md")], "layoutStyle says title: the root's files are not notes");
+	rmSync(root, { recursive: true, force: true });
+});
+
+test("wikilinkTarget in a flat folder: the file in the root, with or without .md; nothing in a subfolder or outside", async () => {
+	const { wikilinkTarget } = await import("../src/files.ts");
+	const root = flatNotesFolder();
+	assert.equal(wikilinkTarget("smith2021", root), join(root, "smith2021.md"));
+	assert.equal(wikilinkTarget("smith2021.md", root), join(root, "smith2021.md"));
+	assert.equal(wikilinkTarget("subsub-import-queue", root), join(root, "subsub-import-queue.md"));
+	assert.equal(wikilinkTarget("nobody", root), undefined);
+	assert.equal(wikilinkTarget("t", root), undefined, "Templates/t.md is not found by its bare name");
+	assert.equal(wikilinkTarget("Templates/t", root), undefined, "no path in a link name");
+	// a flat folder inside another folder: a note of the parent is not reached with ..
+	const inner = join(root, "inner");
+	mkdirSync(inner);
+	writeFileSync(join(inner, "subsub-agent.md"), "# Rules\n");
+	assert.equal(wikilinkTarget("subsub-agent", inner), join(inner, "subsub-agent.md"));
+	assert.equal(wikilinkTarget("../smith2021", inner), undefined, "no .. in a link name");
+	assert.equal(wikilinkTarget("..\\smith2021", inner), undefined);
+	// the folder layouts do not change
+	const ti = realpathSync(mkdtempSync(join(tmpdir(), "subsub-title-links-")));
+	mkdirSync(join(ti, "Literature"));
+	writeFileSync(join(ti, "Literature", "smith2021.md"), "x");
+	assert.equal(wikilinkTarget("smith2021", ti), join(ti, "Literature", "smith2021.md"));
+	rmSync(root, { recursive: true, force: true });
+	rmSync(ti, { recursive: true, force: true });
+});
+
+test("extraction sheets: the instruction in a flat folder names the sheet in the root and its front matter; the folder layouts keep their text", async () => {
+	const { extractionSheets, extractionSheetRef, readInstruction } = await import("../src/read.ts");
+	const base = { ref: "smith2026", date: "2026-12-04", purpose: "extract" as const };
+	const flat = { noteTypes: { ...DEFAULT_NOTE_TYPES } };
+	const t = readInstruction({ ...base, question: "q1", flat });
+	assert.match(t, /a new sheet <slug>-extraction\.md in the root of the Sub-Sub folder/);
+	assert.match(t, /Front matter: type: note, subsub: extraction-sheet, date: 2026-12-04, title, question: "q1"\./);
+	assert.doesNotMatch(t, /Research\/|created:|type: extraction-sheet/);
+	assert.match(readInstruction({ ...base, question: "q1", flat: { noteTypes: { "extraction-sheet": "idea" } } }), /Front matter: type: idea, subsub: extraction-sheet, date: 2026-12-04, title/, "the user's type for the kind");
+	assert.match(readInstruction({ ...base, sheet: "feno-extraction.md", flat }), /the sheet feno-extraction\.md: read it first/);
+	// the folder layouts: the text as it was
+	assert.ok(
+		readInstruction({ ...base, question: "q1" }).includes(
+			'a new sheet Research/<slug> extraction.md (slug: the review question in lower case with hyphens, at most five words; do not overwrite an existing file). Front matter: title, question: "q1", type: extraction-sheet, created: 2026-12-04. Then a table with the columns | Study | Question | Design | Population | Setting | Outcome | Main finding |.',
+		),
+	);
+
+	const flatRoot = flatNotesFolder();
+	writeFileSync(join(flatRoot, "feno-extraction.md"), "");
+	writeFileSync(join(flatRoot, "asthma-extraction.md"), "");
+	writeFileSync(join(flatRoot, "old extraction.md"), "");
+	mkdirSync(join(flatRoot, "Research"));
+	writeFileSync(join(flatRoot, "Research", "x-extraction.md"), "");
+	// the root has a Sub-Sub folder (Research/): folders win, so this folder is not flat and the rules are the folder's
+	assert.deepEqual(extractionSheets(flatRoot), ["x-extraction.md"]);
+	rmSync(join(flatRoot, "Research"), { recursive: true });
+	assert.deepEqual(extractionSheets(flatRoot), ["asthma-extraction.md", "feno-extraction.md"], "root only, names ending -extraction.md");
+	assert.equal(extractionSheetRef(flatRoot, "feno-extraction.md"), "feno-extraction.md", "the root has no folder in the reference");
+
+	const ti = realpathSync(mkdtempSync(join(tmpdir(), "subsub-sheets-")));
+	mkdirSync(join(ti, "Research"));
+	for (const f of ["feno extraction.md", "asthma-extraction.md", "other.md"]) writeFileSync(join(ti, "Research", f), "");
+	assert.deepEqual(extractionSheets(ti), ["asthma-extraction.md", "feno extraction.md"]);
+	assert.equal(extractionSheetRef(ti, "feno extraction.md"), "Research/feno extraction.md");
+	assert.deepEqual(extractionSheets(join(ti, "none")), [], "no folder yet");
+	rmSync(flatRoot, { recursive: true, force: true });
+	rmSync(ti, { recursive: true, force: true });
+});
+
+test("noteDate: the local day in a flat folder, the UTC day in the folder layouts", async () => {
+	const { localDate, noteDate } = await import("../src/flat.ts");
+	const flat = flatNotesFolder();
+	const title = realpathSync(mkdtempSync(join(tmpdir(), "subsub-date-")));
+	// 00:30 and 23:30 of the local day: the local date never moves with the time zone
+	for (const now of [new Date(2026, 11, 4, 0, 30), new Date(2026, 11, 4, 23, 30)]) {
+		assert.equal(localDate(now), "2026-12-04");
+		assert.equal(noteDate(flat, now), "2026-12-04");
+		assert.equal(noteDate(title, now), now.toISOString().slice(0, 10), "folder layouts: as before");
+	}
+	assert.equal(localDate(new Date(2026, 0, 5, 12)), "2026-01-05", "zero-padded");
+	rmSync(flat, { recursive: true, force: true });
+	rmSync(title, { recursive: true, force: true });
+});
+
+test("aiStatementFile and feedbackFile: flat names and properties; the folder layouts keep their paths and add no property", async () => {
+	const { aiStatementFile } = await import("../src/statement.ts");
+	const { feedbackFile, feedbackNote } = await import("../src/feedback.ts");
+	const date = "2026-12-04";
+	const flat = flatNotesFolder();
+	const ai = aiStatementFile(flat, date, DEFAULT_NOTE_TYPES, "## Use of AI tools\n");
+	assert.equal(ai.file, join(flat, "2026-12-04-ai-use-statement.md"));
+	assert.equal(ai.text, "---\ntype: note\nsubsub: ai-statement\ndate: 2026-12-04\n---\n## Use of AI tools\n");
+	assert.equal(aiStatementFile(flat, date, { "ai-statement": "idea" }, "x").text.split("\n")[1], "type: idea", "the user's type");
+	writeFileSync(ai.file, ai.text);
+	assert.equal(aiStatementFile(flat, date, DEFAULT_NOTE_TYPES, "x").file, join(flat, "2026-12-04-ai-use-statement-2.md"), "never over an existing file");
+	const fb = feedbackFile(flat, date, feedbackNote({ what: "w", date, versions: "v", setup: [], checks: "c", home: "/h" }));
+	assert.equal(fb.file, join(flat, "subsub-2026-12-04-feedback.md"));
+	assert.match(fb.text, /^---\ntype: note\ncreated: 2026-12-04\nsubsub: feedback\ndate: 2026-12-04\n---\n\n# Sub-Sub feedback/, "type becomes note; created stays");
+	assert.equal((fb.text.match(/^type:/gm) ?? []).length, 1);
+	writeFileSync(fb.file, fb.text);
+	assert.equal(feedbackFile(flat, date, "x").file, join(flat, "subsub-2026-12-04-feedback-2.md"));
+	assert.equal(feedbackFile(flat, date).text.split("\n")[1], "type: note", "a working file is always type: note");
+	// what the code writes passes the rule that the gate applies to a note the model writes, and counts as Sub-Sub's own
+	const { checkFlatNote } = await import("../src/flat.ts");
+	const { ownedBySubsub } = await import("../src/paths.ts");
+	assert.equal(checkFlatNote(ai.text, DEFAULT_NOTE_TYPES), undefined);
+	assert.equal(checkFlatNote(fb.text, DEFAULT_NOTE_TYPES), undefined);
+	assert.ok(ownedBySubsub(ai.file) && ownedBySubsub(fb.file));
+
+	for (const [dirs, ai1, fb1] of [
+		[["Inbox", "Research"], "Research/2026-12-04 AI use statement.md", "Inbox/2026-12-04 Sub-Sub feedback.md"],
+		[["inbox", "research"], "research/2026-12-04_ai-use-statement.md", "inbox/2026-12-04_sub-sub-feedback.md"],
+	] as const) {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "subsub-folder-notes-")));
+		for (const d of dirs) mkdirSync(join(root, d));
+		const a = aiStatementFile(root, date, DEFAULT_NOTE_TYPES, "## Use of AI tools\n");
+		assert.equal(a.file, join(root, ...ai1.split("/")));
+		assert.equal(a.text, "## Use of AI tools\n", "no new property");
+		const f = feedbackFile(root, date, "---\ntype: feedback\ncreated: 2026-12-04\n---\nbody\n");
+		assert.equal(f.file, join(root, ...fb1.split("/")));
+		assert.equal(f.text, "---\ntype: feedback\ncreated: 2026-12-04\n---\nbody\n", "no new property");
+		writeFileSync(f.file, "x");
+		assert.match(feedbackFile(root, date, "x").file, /-2\.md$/);
+		rmSync(root, { recursive: true, force: true });
+	}
+	rmSync(flat, { recursive: true, force: true });
+});
+
+test("flat folder: /ai-statement, /feedback and /read write and name notes the flat way", async () => {
+	const flat = flatNotesFolder();
+	const fp = fakePi();
+	await createSubsub(fp.pi as any, { config: { ...CFG, vault: flat, noteTypes: { ...DEFAULT_NOTE_TYPES, "ai-statement": "idea" } }, bridge: new FakeBridge() as unknown as Bridge, doctor: () => "ok" });
+	const { ctx, notes } = fakeCtx({ cwd: flat });
+	const local = new Date();
+	const today = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+	await fp.commands["ai-statement"].handler("reading notes", ctx);
+	const ai = readFileSync(join(flat, `${today}-ai-use-statement.md`), "utf8");
+	assert.match(ai, new RegExp(`^---\\ntype: idea\\nsubsub: ai-statement\\ndate: ${today}\\n---\\n## Use of AI tools`));
+	await fp.commands["ai-statement"].handler("", ctx);
+	assert.ok(existsSync(join(flat, `${today}-ai-use-statement-2.md`)));
+	await fp.commands.feedback.handler("it broke", ctx);
+	const fb = readFileSync(join(flat, `subsub-${today}-feedback.md`), "utf8");
+	assert.match(fb, new RegExp(`^---\\ntype: note\\ncreated: ${today}\\nsubsub: feedback\\ndate: ${today}\\n---`));
+	assert.match(notes.at(-1)!, /subsub-[\d-]+feedback\.md/);
+	assert.deepEqual(readdirSyncSorted(flat).filter((n) => /^\d/.test(n) && n.includes("ai-use")), [`${today}-ai-use-statement-2.md`, `${today}-ai-use-statement.md`]);
+	// the notes list shows what the commands wrote
+	const { listNotes } = await import("../src/files.ts");
+	const listed = listNotes(flat).map((n) => n.rel);
+	for (const name of [`${today}-ai-use-statement.md`, `${today}-ai-use-statement-2.md`, `subsub-${today}-feedback.md`]) assert.ok(listed.includes(name), name);
+
+	// /read extract: the sheets are the root's -extraction.md files; the reference has no folder; a new sheet is described the flat way
+	writeFileSync(join(flat, "feno-extraction.md"), "");
+	const choices: string[][] = [];
+	ctx.isIdle = () => true;
+	ctx.ui.select = async (_title: string, options: string[]) => { choices.push(options); return options[0]; };
+	ctx.ui.input = async () => "q";
+	await fp.commands.read.handler("extract smith2026", ctx);
+	assert.deepEqual(choices[0], ["feno-extraction.md", "New sheet"]);
+	assert.match(fp.sent[0].text, /the sheet feno-extraction\.md: read it first/);
+	assert.doesNotMatch(fp.sent[0].text, new RegExp(`${basenameOf(flat)}/feno`), "no folder name in the reference");
+	ctx.ui.select = async (_title: string, options: string[]) => { choices.push(options); return options.at(-1); };
+	await fp.commands.read.handler("extract smith2026", ctx);
+	assert.match(fp.sent[1].text, new RegExp(`a new sheet <slug>-extraction\\.md in the root[\\s\\S]*type: note, subsub: extraction-sheet, date: ${today}, title, question: "q"`));
+	rmSync(flat, { recursive: true, force: true });
+});
+
+function readdirSyncSorted(dir: string): string[] {
+	return readdirSync(dir).sort();
+}
+function basenameOf(p: string): string {
+	return p.split(/[\\/]/).filter(Boolean).at(-1)!;
+}

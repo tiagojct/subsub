@@ -15,7 +15,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,10 +35,10 @@ import {
 	who,
 } from "./config.ts";
 import { coerceArgs, loosenArrays, resolvePathArgs } from "./args.ts";
-import { aiStatement } from "./statement.ts";
-import { feedbackNote, ISSUES_URL } from "./feedback.ts";
+import { aiStatement, aiStatementFile } from "./statement.ts";
+import { feedbackFile, feedbackNote, ISSUES_URL } from "./feedback.ts";
 import { formatChecks, runChecks } from "./doctor.ts";
-import { PURPOSES, type Purpose, readArgs, readInstruction, type ReadRequest } from "./read.ts";
+import { extractionSheetRef, extractionSheets, PURPOSES, type Purpose, readArgs, readInstruction, type ReadRequest } from "./read.ts";
 import { checkLiteratureNote, editedText, field, frontMatter, itemKeyOf, missingQuotes, quoteProblem, quotesIn, sourceOf, withPageLinks } from "./notes.ts";
 import { buildPolicy, isSecret, judgePath, normalizeToolPath, realish, subsubFolderBelow, within } from "./paths.ts";
 import { type Choosable, choosable, describeArgs, formatPreview, isEmptyPreview, keptPreview } from "./preview.ts";
@@ -51,8 +51,8 @@ import { allowedFile, listNotes, OPENABLE, openFile } from "./files.ts";
 import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts";
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
 import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
-import { dirName, flatGateOn, noteName } from "./layout.ts";
-import { changePreview, checkFlatNote, subsubKindOf } from "./flat.ts";
+import { flatGateOn, layoutStyle } from "./layout.ts";
+import { changePreview, checkFlatNote, noteDate, subsubKindOf } from "./flat.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
 import { activeTools, duplicateServerTool, gateKind, NO_GATE, SERVER_PREFIXES, toolsFor, unavailableReason, outboundProblem } from "./roles.ts";
@@ -1156,14 +1156,11 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	pi.registerCommand("ai-statement", {
 		description: "Sub-Sub: a draft statement on the use of AI for a manuscript (what journals ask for)",
 		handler: async (args, ctx) => {
-			const date = new Date().toISOString().slice(0, 10);
-			const text = aiStatement({ version: ownVersion(), models: cfg.models, uses: String(args ?? ""), date, starbuck: starbuckEnabled(cfg) });
 			const base = cfg.vault ?? ctx.cwd;
-			const dir = dirName(base, "Research");
-			let file = join(dir, `${noteName(base, `${date} AI use statement`)}.md`);
-			for (let n = 2; existsSync(file); n++) file = join(dir, `${noteName(base, `${date} AI use statement-${n}`)}.md`);
+			const date = noteDate(base);
+			const { file, text } = aiStatementFile(base, date, cfg.noteTypes, aiStatement({ version: ownVersion(), models: cfg.models, uses: String(args ?? ""), date, starbuck: starbuckEnabled(cfg) }));
 			try {
-				mkdirSync(dir, { recursive: true });
+				mkdirSync(dirname(file), { recursive: true });
 				writeFileSync(file, text);
 			} catch (err) {
 				ctx.ui.notify(`${text}\n${L("Could not save it", "Não foi possível guardar")}: ${(err as Error).message}`, "warning");
@@ -1197,25 +1194,22 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				purpose = (Object.keys(PURPOSES) as Purpose[])[labels.indexOf((await ctx.ui.select(L("Why are you reading it?", "Porque vai ler este artigo?"), labels)) ?? "")];
 				if (!purpose) return;
 			}
-			const req: ReadRequest = { ref, purpose, date: new Date().toISOString().slice(0, 10) };
+			const base = cfg.vault ?? ctx.cwd;
+			const req: ReadRequest = { ref, purpose, date: noteDate(base), ...(layoutStyle(base) === "flat" ? { flat: { noteTypes: cfg.noteTypes } } : {}) };
 			if (purpose === "fact") {
 				req.fact = (await ctx.ui.input(L("Which fact are you looking for?", "Que dado procura?")))?.trim();
 				if (!req.fact) return;
 			}
 			if (purpose === "extract") {
-				let sheets: string[] = [];
-				try {
-					sheets = readdirSync(dirName(cfg.vault ?? ctx.cwd, "Research")).filter((f) => f.endsWith(" extraction.md") || f.endsWith("-extraction.md")).sort();
-				} catch {
-					// No Research folder yet: the first sheet is a new one.
-				}
+				// No sheet yet, or no Research folder: the first sheet is a new one.
+				const sheets = extractionSheets(base);
 				const fresh = L("New sheet", "Nova folha");
 				const pick = sheets.length ? await ctx.ui.select(L("Which extraction sheet?", "Que folha de extração?"), [...sheets, fresh]) : fresh;
 				if (!pick) return;
 				if (pick === fresh) {
 					req.question = (await ctx.ui.input(L("The question of your review", "A pergunta da sua revisão")))?.trim();
 					if (!req.question) return;
-				} else req.sheet = `${basename(dirName(cfg.vault ?? ctx.cwd, "Research"))}/${pick}`;
+				} else req.sheet = extractionSheetRef(base, pick);
 			}
 			pi.sendUserMessage(readInstruction(req), ctx.isIdle() ? undefined : { deliverAs: "followUp" });
 		},
@@ -1224,7 +1218,8 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	pi.registerCommand("feedback", {
 		description: "Sub-Sub: a draft bug report or idea in Inbox/, to read and post on GitHub yourself; Sub-Sub sends nothing  [what happened]",
 		handler: async (args, ctx) => {
-			const date = new Date().toISOString().slice(0, 10);
+			const base = cfg.vault ?? ctx.cwd;
+			const date = noteDate(base);
 			let piVersion = "";
 			try {
 				piVersion = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "..", "package.json"), "utf8")).version;
@@ -1237,7 +1232,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			} catch (err) {
 				checks = `subsub doctor failed: ${(err as Error).message}`;
 			}
-			const text = feedbackNote({
+			const draft = feedbackNote({
 				what: String(args ?? ""),
 				date,
 				versions: `Sub-Sub ${ownVersion()}${piVersion ? `, pi ${piVersion}` : ""}, Node ${process.version}, ${process.platform} ${process.arch}`,
@@ -1251,12 +1246,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				home: homedir(),
 				vault: cfg.vault,
 			});
-			const base = cfg.vault ?? ctx.cwd;
-			const dir = dirName(base, "Inbox");
-			let file = join(dir, `${noteName(base, `${date} Sub-Sub feedback`)}.md`);
-			for (let n = 2; existsSync(file); n++) file = join(dir, `${noteName(base, `${date} Sub-Sub feedback-${n}`)}.md`);
+			const { file, text } = feedbackFile(base, date, draft);
 			try {
-				mkdirSync(dir, { recursive: true });
+				mkdirSync(dirname(file), { recursive: true });
 				writeFileSync(file, text);
 			} catch (err) {
 				ctx.ui.notify(`${L("Could not save it", "Não foi possível guardar")}: ${(err as Error).message}`, "warning");

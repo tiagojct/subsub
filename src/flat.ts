@@ -4,13 +4,15 @@
  * In a flat folder every note that Sub-Sub writes says what it is in its front matter:
  * `type` (the user's own word, from the noteTypes setting), `subsub` (the kind of note) and
  * `date` (YYYY-MM-DD). A note about one item (kind literature-note or reading-note) also has
- * `citekey`, `year` and `url`. Working files (subsub-*.md) are always `type: note`.
+ * `citekey`, `year` and `url`. Working files (subsub-*.md) are always `type: note`. A note that Sub-Sub's
+ * code writes (/ai-statement, /feedback) gets these properties from codeNote.
  *
  * This file must not import paths.ts: the write gate (paths.ts) imports this file.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { layoutStyle, type NoteDir, notePath } from "./layout.ts";
 import { field, frontMatter } from "./notes.ts";
 
 /** The kinds of note that the researcher writes. The user maps each to a type (noteTypes in config.json). */
@@ -82,6 +84,31 @@ export function typeFor(kind: string, noteTypes: Record<string, string>): string
 /** The properties that a note of this kind has in a flat folder, one per line. */
 export function flatProps(kind: string, date: string, noteTypes: Record<string, string>): string {
 	return `type: ${typeFor(kind, noteTypes)}\nsubsub: ${kind}\ndate: ${date}\n`;
+}
+
+/** The local day as YYYY-MM-DD (not the UTC day: a note written at 00:30 is dated that day). */
+export function localDate(now = new Date()): string {
+	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * The date of a note that Sub-Sub's code writes (/ai-statement, /feedback, /read). In a flat folder it is the
+ * local day, because the date goes into the `date` property and the name. In the folder layouts it stays the
+ * UTC day, as it was before the flat layout.
+ */
+export function noteDate(folder: string, now = new Date()): string {
+	return layoutStyle(folder) === "flat" ? localDate(now) : now.toISOString().slice(0, 10);
+}
+
+/**
+ * The path and the text of a note that Sub-Sub's code writes. The path is notePath(folder, dir, title) and, when
+ * a file of that name exists, the same title with -2, -3, ... (never over an existing file). In a flat folder
+ * the text gets the properties of its kind (type, subsub, date); in the folder layouts it stays as it is.
+ */
+export function codeNote(folder: string, dir: NoteDir, title: string, kind: string, date: string, noteTypes: Record<string, string>, text: string): { file: string; text: string } {
+	let file = notePath(folder, dir, title);
+	for (let n = 2; existsSync(file); n++) file = notePath(folder, dir, `${title}-${n}`);
+	return { file, text: layoutStyle(folder) === "flat" ? withFlatProps(text, flatProps(kind, date, noteTypes)) : text };
 }
 
 /**

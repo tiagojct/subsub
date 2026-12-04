@@ -4,6 +4,8 @@
  * addresses and keys are taken out before the draft is written.
  */
 
+import { codeNote } from "./flat.ts";
+
 export const ISSUES_URL = "https://github.com/tiagojct/subsub/issues/new";
 
 export interface FeedbackFacts {
@@ -83,4 +85,13 @@ export function feedbackNote(f: FeedbackFacts): string {
 		f.lastError ? ["```", clean(f.lastError.trim()).slice(0, 2000), "```"].join("\n") : "(none in this session)",
 		"",
 	].join("\n");
+}
+
+/**
+ * Where /feedback writes the draft, and what it writes: the path (Inbox/<date> Sub-Sub feedback.md in the folder
+ * layouts, subsub-<date>-feedback.md in the root of a flat folder; -2, -3 when it exists) and the text (with
+ * `subsub: feedback` and `type: note` in a flat folder: a working file is always a note).
+ */
+export function feedbackFile(base: string, date: string, text = ""): { file: string; text: string } {
+	return codeNote(base, "Inbox", `${date} Sub-Sub feedback`, "feedback", date, {}, text);
 }

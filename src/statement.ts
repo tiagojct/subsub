@@ -4,6 +4,8 @@
  * providers, and the checks the program makes. The authors complete the bracketed parts.
  */
 
+import { codeNote } from "./flat.ts";
+
 export const SUBSUB_DOI = "10.5281/zenodo.23238602";
 
 export interface StatementFacts {
@@ -42,4 +44,13 @@ export function aiStatement(f: StatementFacts): string {
 		"<!-- Draft made by Sub-Sub on " + f.date + ". Complete the parts in brackets, delete this line, and follow the journal's instructions on where the statement goes (often the Methods or the Acknowledgements). -->",
 		"",
 	].join("\n");
+}
+
+/**
+ * Where /ai-statement writes the statement, and what it writes: the path (Research/<date> AI use statement.md in the
+ * folder layouts, <date>-ai-use-statement.md in the root of a flat folder; -2, -3 when it exists) and the text
+ * (with the front matter of an ai-statement in a flat folder, as it is in the folder layouts).
+ */
+export function aiStatementFile(base: string, date: string, noteTypes: Record<string, string>, text = ""): { file: string; text: string } {
+	return codeNote(base, "Research", `${date} AI use statement`, "ai-statement", date, noteTypes, text);
 }
