@@ -317,12 +317,16 @@ export function planMoves(from: string, to: string, toStyle: LayoutStyle = layou
 	const add = (src: string, dest: string) => {
 		if (existsSync(src) && !existsSync(dest) && !moves.some((m) => m.to === dest)) moves.push({ from: src, to: dest });
 	};
+	// A flat old folder is never converted: nothing leaves it for another style, and its root is not an Inbox/
+	// to sweep (its working files are already in place). Its settings files may move into another flat folder.
+	const fromFlat = from !== to && layoutStyle(from) === "flat";
+	if (fromFlat && toStyle !== "flat") return moves;
 	for (const key of Object.keys(SETTINGS_FILES) as SettingsFile[]) {
 		const target = settingsTarget(to, key, toStyle);
 		add(join(from, LEGACY_SETTINGS_DIR, SETTINGS_FILES[key]), target);
 		if (from !== to) add(settingsTarget(from, key), target);
 	}
-	if (from !== to) {
+	if (from !== to && !fromFlat) {
 		const inbox = dirName(from, "Inbox");
 		if (existsSync(inbox)) {
 			const toInbox = dirIn(to, "Inbox", readNames(to), toStyle);
@@ -339,7 +343,8 @@ export function planMoves(from: string, to: string, toStyle: LayoutStyle = layou
 
 /** Folders of the old layout that may hold Sub-Sub's notes but are left for the user. */
 export function leftBehind(from: string, to: string): string[] {
-	if (from === to) return [];
+	// In a flat folder dirName gives the root for every name: nothing is left behind, the notes are in place.
+	if (from === to || layoutStyle(from) === "flat") return [];
 	return (["Literature", "Syntheses", "Research"] as const).map((d) => dirName(from, d)).filter((d) => existsSync(d) && readdirSync(d).length > 0);
 }
 

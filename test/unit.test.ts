@@ -4408,6 +4408,235 @@ test("/read: the reading-note rule in a flat folder names the note in the root a
 	);
 });
 
+// ---- Task 10: subsub init --layout and subsub doctor
+const FLAT_INIT_NOT_FOUND = (async () => { throw new Error("no zotero"); }) as unknown as typeof fetch;
+
+function flatInitSetup(prefix: string) {
+	const home = mkdtempSync(join(tmpdir(), prefix));
+	const vault = join(home, "Vault");
+	mkdirSync(join(vault, ".obsidian"), { recursive: true });
+	const env = { SUBSUB_CONFIG: join(home, "c.json"), ZOTERO_MCP_ENV: join(home, "env") } as any;
+	const said: string[] = [];
+	const asked: Array<{ q: string; options: Array<{ value: string; label: string }>; def: string }> = [];
+	const io = {
+		ask: async (_q: string, d: string) => d,
+		choose: async (q: string, options: Array<{ value: string; label: string }>, d: string) => (asked.push({ q, options, def: d }), d),
+		say: (l: string) => said.push(l),
+	};
+	return { home, vault, env, said, asked, io };
+}
+
+test("init --layout flat on a vault root: the root is the folder, settings files with subsub: settings, no subfolders", async () => {
+	const { localDate } = await import("../src/flat.ts");
+	const { layoutStyle } = await import("../src/layout.ts");
+	const { home, vault, env, asked, io } = flatInitSetup("subsub-initflat-");
+	const before = localDate();
+	const r = await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	const after = localDate();
+	assert.equal(r.notes, vault);
+	assert.deepEqual(readdirSync(vault).sort(), [".obsidian", "subsub-agent.md", "subsub-tags.md"], "no Inbox/, no Sub-Sub/, no alerts file yet");
+	assert.deepEqual(r.created.sort(), [join(vault, "subsub-agent.md"), join(vault, "subsub-tags.md")]);
+	for (const f of ["subsub-agent.md", "subsub-tags.md"]) {
+		const text = readFileSync(join(vault, f), "utf8");
+		assert.match(text, /^---\n(?:[\s\S]*?\n)?type: note\nsubsub: settings\ndate: \d{4}-\d{2}-\d{2}\n---\n/, f);
+		const date = /\ndate: (\d{4}-\d{2}-\d{2})\n/.exec(text)![1];
+		assert.ok(date === before || date === after, `${f} is dated with the local day`);
+	}
+	const tags = readFileSync(join(vault, "subsub-tags.md"), "utf8");
+	assert.match(tags, /^---\nrequired_facets: topic, status\n/, "the template's own front matter stays");
+	assert.match(tags, /method\/statistical-modelling/);
+	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /Shared rules for Sub-Sub/);
+	const e = parseEnvFile(r.envFile);
+	assert.equal(e.ZOTERO_VAULT, vault);
+	assert.equal(e.ZOTERO_VOCAB, join(vault, "subsub-tags.md"));
+	assert.equal(e.ZOTERO_ALERTS, join(vault, "subsub-alerts.md"));
+	assert.equal(loadCfg(env).vault, vault);
+	assert.equal(layoutStyle(vault), "flat");
+	const layout = asked.find((a) => a.q === "Layout")!;
+	assert.deepEqual(layout.options, [
+		{ value: "folders", label: "Folders: Inbox/, Literature/, Syntheses/, Research/, Zotero/ (recommended)" },
+		{ value: "flat", label: "Flat: everything in the root of the folder; working files start with subsub-. For an Obsidian vault without folders" },
+	]);
+	assert.equal(layout.def, "flat", "--layout flat is the default of the question");
+});
+
+test("init --layout flat: subsub-agent.md is the marker, so it is created even when a legacy rules file exists; existing files stay", async () => {
+	const { home, vault, env, io } = flatInitSetup("subsub-initflat2-");
+	mkdirSync(join(vault, "Systems"));
+	writeFileSync(join(vault, "Systems", "Zotero agent.md"), "OLD RULES");
+	await runInit(io, { layout: "flat", folder: vault, move: "no", tags: "health-sciences" }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /Shared rules for Sub-Sub/);
+	assert.equal(readFileSync(join(vault, "Systems", "Zotero agent.md"), "utf8"), "OLD RULES", "the legacy file stays");
+	assert.match(readFileSync(join(vault, "subsub-tags.md"), "utf8"), /topic\/cardiovascular/);
+	// an existing file is never replaced
+	writeFileSync(join(vault, "subsub-agent.md"), "MY RULES");
+	writeFileSync(join(vault, "subsub-tags.md"), "MY TAGS");
+	const r = await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(readFileSync(join(vault, "subsub-agent.md"), "utf8"), "MY RULES");
+	assert.equal(readFileSync(join(vault, "subsub-tags.md"), "utf8"), "MY TAGS");
+	assert.deepEqual(r.created, []);
+});
+
+test("init keeps a flat folder flat: no Layout question, the folder is the default, nothing is replaced", async () => {
+	const { home, vault, env, said, asked, io } = flatInitSetup("subsub-initflat3-");
+	await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	writeFileSync(join(vault, "subsub-tags.md"), "MY TAGS");
+	asked.length = 0;
+	said.length = 0;
+	const r = await runInit(io, {}, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r.notes, vault, "not <vault>/Sub-Sub");
+	assert.ok(said.includes(`${vault} uses the flat layout; Sub-Sub keeps it.`));
+	assert.ok(!asked.some((a) => a.q === "Layout"));
+	assert.equal(readFileSync(join(vault, "subsub-tags.md"), "utf8"), "MY TAGS");
+	assert.ok(!existsSync(join(vault, "Sub-Sub")) && !existsSync(join(vault, "Inbox")));
+	assert.deepEqual(r.created, []);
+	// without questions (--yes) the folder stays too
+	const r2 = await runInit(io, { yes: "true" }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r2.notes, vault);
+	// --layout flat on a flat folder: nothing to say, nothing to ask
+	said.length = 0;
+	await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.ok(!said.some((l) => /keeps it/.test(l)));
+});
+
+test("init refuses --layout folders for a flat folder, and writes nothing", async () => {
+	const { home, vault, env, io } = flatInitSetup("subsub-initflat4-");
+	await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	const config = readFileSync(env.SUBSUB_CONFIG, "utf8");
+	const names = readdirSync(vault).sort();
+	await assert.rejects(
+		runInit(io, { layout: "folders", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND }),
+		(err: Error) => err.message === `${vault} uses the flat layout. Sub-Sub does not convert it. Choose --layout flat, or another folder.`,
+	);
+	assert.equal(readFileSync(env.SUBSUB_CONFIG, "utf8"), config);
+	assert.deepEqual(readdirSync(vault).sort(), names);
+	// a wrong value is refused with the choices
+	await assert.rejects(runInit(io, { layout: "tree", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND }), /"tree" is not a choice for "Layout"\. Use one of: folders, flat\./);
+});
+
+test("init refuses the home folder as a flat folder", async () => {
+	const { home, env, io } = flatInitSetup("subsub-initflat5-");
+	const message = "Sub-Sub does not use your home folder as a flat folder. Choose a vault or another folder.";
+	await assert.rejects(runInit(io, { layout: "flat", folder: home }, env, { home, fetch: FLAT_INIT_NOT_FOUND }), (err: Error) => err.message === message);
+	assert.deepEqual(readdirSync(home).sort(), ["Vault"], "nothing was written in the home folder");
+	// the same when the user picks flat in the question
+	const pick = { ...io, choose: async (q: string, o: unknown, d: string) => (q === "Layout" ? "flat" : d) };
+	await assert.rejects(runInit(pick, { folder: home }, env, { home, fetch: FLAT_INIT_NOT_FOUND }), (err: Error) => err.message === message);
+	assert.ok(!existsSync(join(home, "subsub-agent.md")) && !existsSync(env.SUBSUB_CONFIG));
+});
+
+test("init: the default layout is folders; a vault root becomes <vault>/Sub-Sub", async () => {
+	const { home, vault, env, asked, io } = flatInitSetup("subsub-initflat6-");
+	const r = await runInit(io, { folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	const sub = join(vault, "Sub-Sub");
+	assert.equal(r.notes, sub);
+	for (const d of ["Inbox", "Literature", "Syntheses", "Research", "Zotero"]) assert.ok(existsSync(join(sub, d)), d);
+	assert.ok(existsSync(join(sub, "Zotero", "Zotero tags.md")) && existsSync(join(sub, "Zotero", "Zotero agent.md")));
+	assert.doesNotMatch(readFileSync(join(sub, "Zotero", "Zotero agent.md"), "utf8"), /^---/, "the folder layouts copy the templates as they are");
+	assert.ok(!existsSync(join(vault, "subsub-agent.md")) && !existsSync(join(vault, "subsub-tags.md")));
+	const layout = asked.find((a) => a.q === "Layout")!;
+	assert.equal(layout.def, "folders");
+	assert.deepEqual(layout.options.map((o) => o.value), ["folders", "flat"]);
+	// the user can pick flat in the question
+	const home2 = flatInitSetup("subsub-initflat7-");
+	const pick = { ...home2.io, choose: async (q: string, o: unknown, d: string) => (q === "Layout" ? "flat" : d) };
+	const r2 = await runInit(pick, { folder: home2.vault }, home2.env, { home: home2.home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r2.notes, home2.vault);
+	assert.ok(existsSync(join(home2.vault, "subsub-agent.md")) && !existsSync(join(home2.vault, "Sub-Sub")));
+});
+
+test("init: a new folder next to an old flat folder leaves the flat folder alone", async () => {
+	const { home, vault, env, said, io } = flatInitSetup("subsub-initflat8-");
+	await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	writeFileSync(join(vault, "Zotero tag review 1.md"), "a note of the user's");
+	writeFileSync(join(vault, "Literature alerts 2026-12-04.md"), "another");
+	writeFileSync(join(vault, "smith2021.md"), "n");
+	said.length = 0;
+	// the old folder is flat: no "Earlier files", no "Not moved", and no file leaves it
+	const next = join(home, "Documents", "Sub-Sub");
+	const r = await runInit(io, { folder: next }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r.notes, next);
+	assert.equal(r.moved, 0);
+	assert.ok(!said.some((l) => /Earlier files|Not moved/.test(l)), said.join("\n"));
+	assert.ok(existsSync(join(vault, "subsub-agent.md")) && existsSync(join(vault, "subsub-tags.md")) && existsSync(join(vault, "Zotero tag review 1.md")));
+	assert.ok(!existsSync(join(next, "Inbox", "Zotero tag review 1.md")));
+});
+
+test("init: a vault whose Sub-Sub folder is flat keeps it; --layout flat means the answer itself; a folder with Sub-Sub folder names cannot become flat", async () => {
+	const { home, vault, env, said, io } = flatInitSetup("subsub-initflat9-");
+	const sub = join(vault, "Sub-Sub");
+	await runInit(io, { layout: "flat", folder: sub }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.ok(existsSync(join(sub, "subsub-agent.md")) && !existsSync(join(vault, "subsub-agent.md")));
+	said.length = 0;
+	// the vault root as the answer: the flat Sub-Sub folder inside it is the folder
+	const r = await runInit(io, { folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r.notes, sub);
+	assert.ok(said.includes(`${sub} uses the flat layout; Sub-Sub keeps it.`));
+	assert.ok(!existsSync(join(sub, "Inbox")));
+	await assert.rejects(runInit(io, { layout: "folders", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND }), (err: Error) => err.message.startsWith(`${sub} uses the flat layout. Sub-Sub does not convert it.`));
+	// --layout flat on the vault root: the root itself
+	const r2 = await runInit(io, { layout: "flat", folder: vault }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r2.notes, vault);
+	assert.ok(existsSync(join(vault, "subsub-agent.md")));
+	// a folder with a Sub-Sub folder name is not made flat: the subfolders would win, and the folder would be mixed
+	const home2 = flatInitSetup("subsub-initflat10-");
+	mkdirSync(join(home2.vault, "Literature"));
+	await assert.rejects(
+		runInit(home2.io, { layout: "flat", folder: home2.vault }, home2.env, { home: home2.home, fetch: FLAT_INIT_NOT_FOUND }),
+		/has a folder named like one of Sub-Sub's .* Choose --layout folders, or another folder\./,
+	);
+	assert.ok(!existsSync(join(home2.vault, "subsub-agent.md")));
+});
+
+test("layout: a flat old folder has nothing left behind and no Inbox sweep; its settings move only into another flat folder", async () => {
+	const { leftBehind, planMoves } = await import("../src/layout.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-flatfrom-"));
+	const flat = join(root, "flat");
+	mkdirSync(flat);
+	for (const f of ["subsub-agent.md", "subsub-tags.md", "Zotero tag review 1.md", "Literature alerts 2026-12-04.md", "Copy request x.md", "smith2021.md"]) writeFileSync(join(flat, f), "x");
+	const other = join(root, "other");
+	assert.deepEqual(leftBehind(flat, other), [], "the root of a flat folder is not Literature/");
+	assert.deepEqual(planMoves(flat, join(root, "Sub-Sub"), "title"), [], "no conversion of a flat folder to folders");
+	const toFlat = planMoves(flat, other, "flat");
+	assert.deepEqual(toFlat, [
+		{ from: join(flat, "subsub-tags.md"), to: join(other, "subsub-tags.md") },
+		{ from: join(flat, "subsub-agent.md"), to: join(other, "subsub-agent.md") },
+	], "settings files only; the root's Zotero and Literature alerts files are not swept");
+	assert.deepEqual(planMoves(flat, flat, "flat"), []);
+	// a folder-layout old folder is as before
+	const old = join(root, "old");
+	mkdirSync(join(old, "Literature"), { recursive: true });
+	writeFileSync(join(old, "Literature", "a.md"), "n");
+	assert.deepEqual(leftBehind(old, other), [join(old, "Literature")]);
+});
+
+test("doctor: a flat folder is ok, also a whole vault; a folder with subfolders and subsub- settings files is a warning", async () => {
+	const { folderCheck } = await import("../src/doctor.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-doctorflat-"));
+	const flat = join(root, "flat");
+	mkdirSync(join(flat, ".obsidian"), { recursive: true });
+	writeFileSync(join(flat, "subsub-agent.md"), "x");
+	assert.deepEqual(folderCheck(flat), { name: "Sub-Sub folder", ok: true, detail: `${flat} (flat layout)` }, "before the whole-vault warning");
+	const flatTags = join(root, "flat2");
+	mkdirSync(flatTags);
+	writeFileSync(join(flatTags, "subsub-tags.md"), "x");
+	assert.deepEqual(folderCheck(flatTags), { name: "Sub-Sub folder", ok: true, detail: `${flatTags} (flat layout)` });
+	const mixed = join(root, "mixed");
+	mkdirSync(join(mixed, "Inbox"), { recursive: true });
+	writeFileSync(join(mixed, "subsub-tags.md"), "x");
+	const warning = { ok: true, warn: true, fix: "Move or remove one of the two." };
+	assert.deepEqual(folderCheck(mixed), { name: "Sub-Sub folder", ...warning, detail: `${mixed} has Sub-Sub subfolders and subsub- settings files; Sub-Sub uses the subfolders` });
+	const lower = join(root, "mixed2");
+	mkdirSync(join(lower, "zotero"), { recursive: true });
+	writeFileSync(join(lower, "subsub-agent.md"), "x");
+	assert.equal(folderCheck(lower).warn, true);
+	// a folder of the layout "folders" and a folder with no marker: as before
+	const plain = join(root, "plain");
+	mkdirSync(join(plain, "Inbox"), { recursive: true });
+	assert.deepEqual(folderCheck(plain), { name: "Sub-Sub folder", ok: true, detail: plain });
+	assert.equal(folderCheck(join(root, "none")).ok, false);
+});
+
 function readdirSyncSorted(dir: string): string[] {
 	return readdirSync(dir).sort();
 }

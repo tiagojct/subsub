@@ -10,20 +10,24 @@
  *   Other lines stay;
  * - the Sub-Sub folder (see layout.ts): Inbox/, Literature/, Syntheses/,
  *   Research/, and Zotero/ with Zotero tags.md (a starter list) and Zotero
- *   agent.md (note formats). Existing files are never replaced.
+ *   agent.md (note formats). Existing files are never replaced. In the flat
+ *   layout (--layout flat) there are no subfolders: the folder holds
+ *   subsub-tags.md and subsub-agent.md (with front matter "subsub: settings"),
+ *   and subsub-agent.md is what makes the folder flat.
  *
- * An Obsidian vault given as the folder becomes <vault>/Sub-Sub. Files of the old
- * layout (Systems/, or Sub-Sub's notes in the Inbox/ of a whole vault) are moved
- * when the user agrees.
+ * An Obsidian vault given as the folder becomes <vault>/Sub-Sub, except in the
+ * flat layout, where the vault root is the folder. A flat folder stays flat: init
+ * does not convert it. Files of the old layout (Systems/, or Sub-Sub's notes in the
+ * Inbox/ of a whole vault) are moved when the user agrees.
  *
  * Flags (for scripts and tests): --yes (take every default), --setup
- * standard|fmup, --name, --about, --language, --folder (or --notes), --move
- * yes|no, --tags health-sciences|health-informatics|any-field,
+ * standard|fmup, --name, --about, --language, --folder (or --notes), --layout
+ * folders|flat, --move yes|no, --tags health-sciences|health-informatics|any-field,
  * --email, --starbuck on|off, --models keep|later|opencode-go|mistral-eu|google-free|custom,
  * and for custom: --provider-url, --provider-key, --provider-model.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -43,7 +47,8 @@ import {
 	withStarbuck,
 } from "./config.ts";
 import { defaultRunner, starbuckCheck } from "./doctor.ts";
-import { applyMoves, dirName, FOLDER_NAME, leftBehind, NOTE_DIRS, type NoteDir, planMoves, SETTINGS_DIR, SETTINGS_FILES, settingsTarget, subsubFolder } from "./layout.ts";
+import { flatProps, localDate, withFlatProps } from "./flat.ts";
+import { applyMoves, dirName, FOLDER_NAME, layoutStyle, leftBehind, NOTE_DIRS, type NoteDir, planMoves, SETTINGS_DIR, SETTINGS_FILES, SETTINGS_FILES_FLAT, settingsTarget, SUBSUB_DIRS, subsubFolder } from "./layout.ts";
 import { KEY_PROVIDERS, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, type CustomProvider, saveCustomProvider } from "./providers.ts";
 import { writeFileSafe } from "./write.ts";
@@ -115,6 +120,21 @@ export async function zoteroReachable(fetchFn: typeof fetch = fetch): Promise<bo
 	}
 }
 
+/** The options of the Layout question. */
+const LAYOUT_OPTIONS = [
+	{ value: "folders", label: "Folders: Inbox/, Literature/, Syntheses/, Research/, Zotero/ (recommended)" },
+	{ value: "flat", label: "Flat: everything in the root of the folder; working files start with subsub-. For an Obsidian vault without folders" },
+];
+
+/** True when two paths are the same folder (a symlink counts); unresolved paths are compared as written. */
+function sameFolder(a: string, b: string): boolean {
+	try {
+		return realpathSync(a) === realpathSync(b);
+	} catch {
+		return resolve(a) === resolve(b);
+	}
+}
+
 export async function runInit(
 	io: InitIO,
 	flags: Record<string, string>,
@@ -153,20 +173,49 @@ export async function runInit(
 	const oldFolder = current.vault;
 	// Without questions (--yes), an existing folder stays exactly as it is.
 	const keepAsIs = Boolean(flags.yes) && !flags.folder && !flags.notes && oldFolder !== undefined;
-	const folderDefault = flags.folder ?? flags.notes ?? (oldFolder ? (keepAsIs ? oldFolder : subsubFolder(oldFolder)) : join(home, "Documents", FOLDER_NAME));
+	// A flat old folder is the folder itself: subsubFolder would send a vault root to <vault>/Sub-Sub.
+	const folderDefault = flags.folder ?? flags.notes ?? (oldFolder ? (keepAsIs || layoutStyle(oldFolder) === "flat" ? oldFolder : subsubFolder(oldFolder)) : join(home, "Documents", FOLDER_NAME));
 	const answer = expand(cleanPath(await io.ask("Sub-Sub folder (or an Obsidian vault)", folderDefault)) || folderDefault, home);
-	let notes = keepAsIs && answer === oldFolder ? answer : subsubFolder(answer);
+	// Where the layout "folders" puts the answer: a vault root becomes <vault>/Sub-Sub.
+	const inFolders = keepAsIs && answer === oldFolder ? answer : subsubFolder(answer);
+
+	// The layout. A folder that is already flat stays flat: Sub-Sub does not convert it, so there is no question.
+	if (flags.layout !== undefined && !LAYOUT_OPTIONS.some((o) => o.value === flags.layout)) throw badChoice("Layout", LAYOUT_OPTIONS, flags.layout);
+	// --layout flat means the answer itself, never <vault>/Sub-Sub.
+	const flatNow = (flags.layout === "flat" ? [answer] : [answer, inFolders]).find((f) => layoutStyle(f) === "flat");
+	let layout: "folders" | "flat";
+	if (flatNow) {
+		if (flags.layout === "folders") throw new Error(`${flatNow} uses the flat layout. Sub-Sub does not convert it. Choose --layout flat, or another folder.`);
+		if (flags.layout === undefined) io.say(`${flatNow} uses the flat layout; Sub-Sub keeps it.`);
+		layout = "flat";
+	} else {
+		explain(
+			"Layout",
+			"Sub-Sub can keep its notes in subfolders, or all in the root of the folder (flat). The flat layout suits an Obsidian vault without folders: Sub-Sub then starts each note with front matter, and its working files have names that start with subsub-.",
+		);
+		layout = (await io.choose("Layout", LAYOUT_OPTIONS, flags.layout ?? "folders")) as "folders" | "flat";
+	}
+	let notes = flatNow ?? (layout === "flat" ? subsubFolder(answer, "flat") : inFolders);
+	if (layout === "flat" && [home, homedir()].some((h) => sameFolder(notes, h))) {
+		throw new Error("Sub-Sub does not use your home folder as a flat folder. Choose a vault or another folder.");
+	}
+	// In a folder that has Sub-Sub's folder names, the subfolders win over the settings files: the folder would be mixed.
+	if (layout === "flat" && !flatNow && existsSync(notes) && readdirSync(notes).some((n) => SUBSUB_DIRS.includes(n))) {
+		throw new Error(`${notes} has a folder named like one of Sub-Sub's (Inbox, Literature, Syntheses, Research or Zotero). The flat layout needs a folder without them. Choose --layout folders, or another folder.`);
+	}
 	if (notes !== answer) io.say(`That is an Obsidian vault. Sub-Sub will use ${notes}.`);
 	else if (notes !== folderDefault) io.say(`Sub-Sub folder: ${notes}`);
 
 	// ---- files of the old layout
 	const from = oldFolder && existsSync(oldFolder) ? oldFolder : notes;
-	const moves = planMoves(from, notes);
+	const moves = planMoves(from, notes, layout === "flat" ? "flat" : undefined);
 	let move = "no";
 	if (moves.length) {
 		explain(
 			"Earlier files",
-			`${moves.length} file(s) from an earlier Sub-Sub layout can move into ${notes}: the settings files go to ${SETTINGS_DIR}/, and Sub-Sub's review notes, alerts and import queue go to Inbox/. Nothing is replaced.`,
+			layout === "flat"
+				? `${moves.length} file(s) from an earlier Sub-Sub layout can move into ${notes}: the settings files and Sub-Sub's review notes, alerts and import queue become files with names that start with subsub-. Nothing is replaced.`
+				: `${moves.length} file(s) from an earlier Sub-Sub layout can move into ${notes}: the settings files go to ${SETTINGS_DIR}/, and Sub-Sub's review notes, alerts and import queue go to Inbox/. Nothing is replaced.`,
 		);
 		for (const m of moves.slice(0, 6)) io.say(`  ${m.from}`);
 		if (moves.length > 6) io.say(`  and ${moves.length - 6} more`);
@@ -182,9 +231,12 @@ export async function runInit(
 		// A folder given on the command line (--folder, --notes) is a deliberate choice and stays.
 		if (move === "no" && from !== notes && !flags.folder && !flags.notes) {
 			notes = from;
+			layout = layoutStyle(notes) === "flat" ? "flat" : "folders";
 			io.say(`Sub-Sub keeps using ${notes}.`);
 		}
 	}
+	const flat = layout === "flat";
+	const style = flat ? "flat" : undefined;
 
 	// Asked here, not first: it only changes the default of the tag list question.
 	explain("Faculty of Medicine, Porto", "Sub-Sub has a set-up for the Faculty of Medicine of the University of Porto (FMUP): health-sciences tags. Everyone else keeps the standard set-up.");
@@ -199,8 +251,9 @@ export async function runInit(
 	const fmup = setup === "fmup";
 
 	// The tag list: a custom path in the server settings stays; otherwise Zotero/Zotero tags.md (moved, kept or new).
-	const vocabTarget = settingsTarget(notes, "tags");
+	const vocabTarget = settingsTarget(notes, "tags", style);
 	const oldDefaults = new Set([join(from, "Systems", SETTINGS_FILES.tags), join(from, SETTINGS_DIR, SETTINGS_FILES.tags)]);
+	if (layoutStyle(from) === "flat") oldDefaults.add(settingsTarget(from, "tags", "flat"));
 	const envVocab = envValues.ZOTERO_VOCAB ? expand(envValues.ZOTERO_VOCAB, home) : undefined;
 	const customVocab = envVocab && existsSync(envVocab) && !oldDefaults.has(envVocab) && envVocab !== vocabTarget ? envVocab : undefined;
 	const movingVocab = move === "yes" && moves.some((m) => m.to === vocabTarget);
@@ -212,7 +265,7 @@ export async function runInit(
 		io.say("");
 		io.say(`Tag list: keeping ${vocab}.`);
 	} else {
-		explain("Tag list", `Sub-Sub tags items only with the tags in this list. Pick a start; you edit the list later in ${SETTINGS_DIR}/${SETTINGS_FILES.tags}.`);
+		explain("Tag list", `Sub-Sub tags items only with the tags in this list. Pick a start; you edit the list later in ${flat ? SETTINGS_FILES_FLAT.tags : `${SETTINGS_DIR}/${SETTINGS_FILES.tags}`}.`);
 		tags = await io.choose(
 			"Starter tag list",
 			Object.entries(STARTER_TAGS).map(([value, label]) => ({ value, label })),
@@ -296,24 +349,38 @@ export async function runInit(
 
 	// ---- write
 	if (move === "yes") applyMoves(moves);
-	for (const dir of [notes, ...NOTE_DIRS.map((d) => dirName(notes, d as NoteDir)), dirName(notes, "Zotero")]) {
-		if (!existsSync(dir)) {
-			mkdirSync(dir, { recursive: true });
-			created.push(dir);
+	if (flat) {
+		// No subfolders: the folder itself.
+		if (!existsSync(notes)) {
+			mkdirSync(notes, { recursive: true });
+			created.push(notes);
+		}
+	} else {
+		for (const dir of [notes, ...NOTE_DIRS.map((d) => dirName(notes, d as NoteDir)), dirName(notes, "Zotero")]) {
+			if (!existsSync(dir)) {
+				mkdirSync(dir, { recursive: true });
+				created.push(dir);
+			}
 		}
 	}
+	// A flat folder gets the properties of a settings file (type, subsub, date) in the front matter of each copy.
+	const copyTemplate = (template: string, target: string) => {
+		if (!flat) return copyFileSync(template, target);
+		writeFileSync(target, withFlatProps(readFileSync(template, "utf8"), flatProps("settings", localDate(), current.noteTypes)), { flag: "wx" });
+	};
 	if (tags !== "keep" && STARTER_TAGS[tags] && !existsSync(vocab)) {
 		mkdirSync(dirname(vocab), { recursive: true });
-		copyFileSync(join(TEMPLATES, "vocabularies", `${tags}.md`), vocab);
+		copyTemplate(join(TEMPLATES, "vocabularies", `${tags}.md`), vocab);
 		created.push(vocab);
 	}
-	const rulesTarget = settingsTarget(notes, "rules");
+	const rulesTarget = settingsTarget(notes, "rules", style);
 	const legacyRules = join(notes, "Systems", SETTINGS_FILES.rules);
-	if (!existsSync(rulesTarget) && !existsSync(legacyRules)) {
-		copyFileSync(join(TEMPLATES, "Zotero agent.md"), rulesTarget);
+	// In a flat folder subsub-agent.md marks the folder as flat, so it is made even when a legacy rules file exists.
+	if (!existsSync(rulesTarget) && (flat || !existsSync(legacyRules))) {
+		copyTemplate(join(TEMPLATES, "Zotero agent.md"), rulesTarget);
 		created.push(rulesTarget);
 	}
-	const alertsTarget = settingsTarget(notes, "alerts");
+	const alertsTarget = settingsTarget(notes, "alerts", style);
 	const legacyAlerts = join(notes, "Systems", SETTINGS_FILES.alerts);
 	const alerts = !existsSync(alertsTarget) && existsSync(legacyAlerts) ? legacyAlerts : alertsTarget;
 	mkdirSync(dirname(envFile), { recursive: true });
@@ -390,7 +457,7 @@ export async function runInit(
 }
 
 /** The options of subsub init. Each takes a value, except --yes. */
-const VALUE_FLAGS = ["name", "about", "language", "folder", "notes", "move", "setup", "tags", "email", "brave", "starbuck", "usage", "models", "provider-url", "provider-key", "provider-model"];
+const VALUE_FLAGS = ["name", "about", "language", "folder", "notes", "layout", "move", "setup", "tags", "email", "brave", "starbuck", "usage", "models", "provider-url", "provider-key", "provider-model"];
 const SWITCH_FLAGS = ["yes"];
 
 /** `--key value` or `--key=value`. An unknown option, or an option without its value, is an error: it must not become a folder or a key named "true". */

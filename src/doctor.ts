@@ -9,7 +9,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -24,7 +24,7 @@ import {
 	type SubsubConfig,
 	refreshedArgs,
 } from "./config.ts";
-import { isObsidianVault, LEGACY_SETTINGS_DIR, SETTINGS_FILES, settingsFile } from "./layout.ts";
+import { hasFlatMarker, isObsidianVault, LEGACY_SETTINGS_DIR, layoutStyle, SETTINGS_FILES, settingsFile, SUBSUB_DIRS } from "./layout.ts";
 import { customProviders } from "./providers.ts";
 
 export interface Check {
@@ -212,11 +212,19 @@ export async function doctorMain(env: NodeJS.ProcessEnv = process.env): Promise<
 	return bad ? 1 : 0;
 }
 
-/** The Sub-Sub folder: it exists, it is not a whole vault, and its settings files are in Zotero/. */
+/**
+ * The Sub-Sub folder: it exists, it is not a whole vault, and its settings files are in Zotero/. A flat folder
+ * (subsub- settings files in the root, no Sub-Sub subfolders) is fine, also in a vault root. A folder that has
+ * both the subsub- settings files and Sub-Sub subfolders is a warning: the subfolders decide the names.
+ */
 export function folderCheck(folder: string | undefined): Check {
 	const name = "Sub-Sub folder";
 	if (!folder || !existsSync(folder)) {
 		return { name, ok: false, detail: folder ? `${folder} does not exist` : "not set", fix: "Type subsub init." };
+	}
+	if (layoutStyle(folder) === "flat") return { name, ok: true, detail: `${folder} (flat layout)` };
+	if (hasFlatMarker(folder) && readdirSync(folder).some((n) => SUBSUB_DIRS.includes(n))) {
+		return { name, ok: true, warn: true, detail: `${folder} has Sub-Sub subfolders and subsub- settings files; Sub-Sub uses the subfolders`, fix: "Move or remove one of the two." };
 	}
 	if (isObsidianVault(folder)) {
 		return { name, ok: true, warn: true, detail: `${folder} is a whole Obsidian vault`, fix: "Type subsub init: it moves Sub-Sub's files into a Sub-Sub folder inside the vault." };
