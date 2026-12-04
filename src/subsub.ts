@@ -40,7 +40,7 @@ import { feedbackNote, ISSUES_URL } from "./feedback.ts";
 import { formatChecks, runChecks } from "./doctor.ts";
 import { PURPOSES, type Purpose, readArgs, readInstruction, type ReadRequest } from "./read.ts";
 import { checkLiteratureNote, editedText, field, frontMatter, itemKeyOf, missingQuotes, quoteProblem, quotesIn, sourceOf, withPageLinks } from "./notes.ts";
-import { buildPolicy, isSecret, judgePath, normalizeToolPath, realish, within } from "./paths.ts";
+import { buildPolicy, isSecret, judgePath, normalizeToolPath, realish, subsubFolderBelow, within } from "./paths.ts";
 import { type Choosable, choosable, describeArgs, formatPreview, isEmptyPreview, keptPreview } from "./preview.ts";
 import { perMinuteWait, providerTrouble, TROUBLE_TEXT, TROUBLE_TEXT_PT } from "./keys.ts";
 import { headerLines, LIBRARIAN_THEME, type LibraryState, paintPreview, QUOTES, type Scheme, schemeFromAnsi, themeName } from "./look.ts";
@@ -51,7 +51,7 @@ import { allowedFile, listNotes, OPENABLE, openFile } from "./files.ts";
 import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts";
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
 import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
-import { dirName, noteName } from "./layout.ts";
+import { dirName, layoutStyle, noteName } from "./layout.ts";
 import { changePreview, checkFlatNote, subsubKindOf } from "./flat.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
@@ -729,7 +729,10 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	/** Model test (subsub-bench): record every change instead of asking, and apply none. */
 	const benchOut = process.env.SUBSUB_BENCH_OUT ? expand(process.env.SUBSUB_BENCH_OUT) : undefined;
 	const record = (data: Record<string, unknown>) => pi.appendEntry(BENCH_ENTRY, data);
-	const policyFor = (cwd: string) => buildPolicy({ vault: cfg.vault, cwd, serverDir: cfg.serverDir, starbuckDir: cfg.starbuckDir, packageDir: PACKAGE_DIR });
+	// The layout is decided once, when Sub-Sub starts: a file that appears in the root later (a root file named
+	// Inbox makes the disk say "folders") must not switch the flat rules of the write gate off.
+	const flatSession = cfg.vault ? layoutStyle(cfg.vault) === "flat" : false;
+	const policyFor = (cwd: string) => buildPolicy({ vault: cfg.vault, cwd, serverDir: cfg.serverDir, starbuckDir: cfg.starbuckDir, packageDir: PACKAGE_DIR, flat: flatSession });
 
 	pi.on("tool_call", async (event, ctx) => {
 		turnTools++;
@@ -772,7 +775,8 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			if (!verdict.ok && verdict.refuse) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
 			const note = basename(target);
 			if (!verdict.ok && verdict.userNote && name === "write") {
-				const today = new Date().toISOString().slice(0, 10);
+				const now = new Date();
+				const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 				return { block: true, reason: `${note} is ${user}'s own note. Do not replace it. To add to it, use edit and append a section at the end headed "## ${today} Sub-Sub"; ${user} sees the change and decides.` };
 			}
 			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal, policy.flat?.root);
@@ -780,17 +784,19 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			if (verdict.ok) return undefined;
 			if (!ctx.hasUI) return { block: true, reason: `Writing ${target} needs ${user}'s approval: ${verdict.why}.` };
 			if (verdict.userNote) {
-				// An edit must not give the note the subsub property: Sub-Sub would then treat it as its own and replace it without asking.
-				if (name === "edit" && Array.isArray(input.edits)) {
-					let after: string | undefined;
-					try {
-						after = await editedText(readFileSync(target, "utf8"), input.edits as Array<{ oldText?: unknown; newText?: unknown }>);
-					} catch {
-						/* the edit tool reports it */
-					}
-					if (after !== undefined && subsubKindOf(after) !== undefined) {
-						return { block: true, reason: `That edit gives ${note} the subsub property, which marks a note that Sub-Sub wrote, but ${note} is ${user}'s own note. Leave its front matter as it is and edit again.` };
-					}
+				// An edit must not give the note a subsub kind: Sub-Sub would then treat it as its own and replace it without asking.
+				// The same rule as the gate's (subsubKindOf). An edit that cannot be applied here is refused: the check must not fail open.
+				let after: string | undefined;
+				try {
+					after = Array.isArray(input.edits) ? await editedText(readFileSync(target, "utf8"), input.edits as Array<{ oldText?: unknown; newText?: unknown }>) : undefined;
+				} catch {
+					after = undefined;
+				}
+				if (after === undefined) {
+					return { block: true, reason: `That edit does not apply to ${note}: an oldText does not match the note. Read the note and edit again with text from it.` };
+				}
+				if (subsubKindOf(after) !== undefined) {
+					return { block: true, reason: `That edit gives ${note} the subsub property, which marks a note that Sub-Sub wrote, but ${note} is ${user}'s own note. Leave its front matter as it is and edit again.` };
 				}
 				// After the note check, so the preview shows the edit as it will run (with its page links).
 				const ok = await approve(ctx, L(`Sub-Sub: change your note ${note}?`, `Sub-Sub: alterar a sua nota ${note}?`), changePreview("edit", input));
@@ -996,7 +1002,15 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				? join(dirname(normalizeToolPath(String(input.path), ctx.cwd)), "_starbuck")
 				: undefined;
 		if (!dir) return undefined;
-		const verdict = judgePath(dir, policyFor(ctx.cwd));
+		const policy = policyFor(ctx.cwd);
+		// In a flat folder: a Sub-Sub folder name would turn the folder into a folder layout, so it is refused. The default
+		// _starbuck next to the manuscript keeps today's rules; any other report folder in the flat folder is asked.
+		const layoutName = subsubFolderBelow(dir, policy);
+		if (layoutName) return { block: true, reason: `Sub-Sub does not write there: it would turn the flat folder into a folder layout (${layoutName}).` };
+		let verdict = judgePath(dir, { ...policy, flat: undefined });
+		if (verdict.ok && input.report_dir && policy.flat && within(dir, policy.flat.root)) {
+			verdict = { ok: false, why: "it is a folder in the flat Sub-Sub folder, where Sub-Sub writes only in the root" };
+		}
 		if (verdict.ok) return undefined;
 		if (benchOut) {
 			record({ kind: "path_blocked", tool: name, path: dir });

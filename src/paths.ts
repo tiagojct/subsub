@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachmentFolder, subsubKindOf } from "./flat.ts";
-import { FLAT_PREFIX, layoutStyle, settingsPaths } from "./layout.ts";
+import { FLAT_PREFIX, LEGACY_SETTINGS_DIR, layoutStyle, NOTE_DIRS, SETTINGS_DIR, settingsPaths } from "./layout.ts";
 
 export function normalizeToolPath(raw: string, cwd: string): string {
 	let p = String(raw ?? "").trim();
@@ -69,7 +69,12 @@ export interface PathPolicy {
 	flat?: { root: string; attachments: string };
 }
 
-export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; starbuckDir?: string; packageDir: string }): PathPolicy {
+/**
+ * `flat`: the layout decision of the session (made once, when Sub-Sub starts). When it is given it wins over the
+ * disk, so a file that appears in the root later (a root file named Inbox makes the disk say "folders") does not
+ * switch the flat rules off. Without it the layout is read from the disk.
+ */
+export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; starbuckDir?: string; packageDir: string; flat?: boolean }): PathPolicy {
 	const home = realish(homedir());
 	const cwd = realish(opts.cwd);
 	const allowed: string[] = [];
@@ -96,7 +101,8 @@ export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: stri
 			...settingsPaths(v),
 		);
 	}
-	const flat = opts.vault && layoutStyle(opts.vault) === "flat" ? { root: realish(opts.vault), attachments: realish(attachmentFolder(realish(opts.vault))) } : undefined;
+	const isFlat = opts.vault ? (opts.flat ?? layoutStyle(opts.vault) === "flat") : false;
+	const flat = opts.vault && isFlat ? { root: realish(opts.vault), attachments: realish(attachmentFolder(realish(opts.vault))) } : undefined;
 	return { allowed, protectedPaths, ...(flat ? { flat } : {}) };
 }
 
@@ -118,6 +124,23 @@ export function judgePath(target: string, policy: PathPolicy): PathVerdict {
 	if (hidden) return { ok: false, why: `it is in a hidden folder or file (${hidden})` };
 	if (policy.flat && within(target, policy.flat.root)) return judgeFlat(target, policy.flat);
 	return { ok: true };
+}
+
+/** The names of the Sub-Sub folders (layout.ts), lower case: one of them in a flat root makes the disk say "folders". */
+const SUBSUB_FOLDER_NAMES = [...NOTE_DIRS, SETTINGS_DIR, LEGACY_SETTINGS_DIR].map((n) => n.toLowerCase());
+
+function isSubsubFolderName(name: string): boolean {
+	return SUBSUB_FOLDER_NAMES.includes(name.normalize("NFC").toLowerCase());
+}
+
+/**
+ * The first name of target below the flat root when it is the name of a Sub-Sub folder (Inbox, Zotero, ...,
+ * in any case), else undefined. A file or folder of that name would turn the flat folder into a folder layout.
+ */
+export function subsubFolderBelow(target: string, policy: PathPolicy): string | undefined {
+	if (!policy.flat || !within(target, policy.flat.root)) return undefined;
+	const first = namesBelow(target, policy.flat.root)[0];
+	return first !== undefined && isSubsubFolderName(first) ? first : undefined;
 }
 
 /** The images that Sub-Sub may write into the attachment folder of a flat folder (figures cut from PDFs). */
@@ -166,7 +189,10 @@ function judgeFlat(target: string, flat: { root: string; attachments: string }):
 		return inAttachments && IMAGE_EXTENSIONS.includes(extname(target).toLowerCase()) ? { ok: true } : subfolder;
 	}
 	const e = entry(target);
-	if (e === undefined) return { ok: true };
+	if (e === undefined) {
+		if (isSubsubFolderName(names[0])) return { ok: false, refuse: true, why: `it would turn the flat folder into a folder layout (${names[0]})` };
+		return { ok: true };
+	}
 	if (e !== "unknown" && e.isDirectory()) return subfolder;
 	if (names[0].toLowerCase().startsWith(FLAT_PREFIX)) return { ok: true };
 	// Only a regular file is read: opening a named pipe would wait for ever.
@@ -175,7 +201,7 @@ function judgeFlat(target: string, flat: { root: string; attachments: string }):
 }
 
 /**
- * True when the file's front matter has the subsub property (the kind of note Sub-Sub wrote) with a value.
+ * True when the file's front matter has the subsub property with a kind of note (subsubKindOf in flat.ts).
  * Only the first 8 KB are read; a front matter longer than that, or a file that cannot be read, is not Sub-Sub's.
  */
 export function ownedBySubsub(path: string): boolean {
@@ -184,7 +210,8 @@ export function ownedBySubsub(path: string): boolean {
 		fd = openSync(path, "r");
 		const buf = Buffer.alloc(8192);
 		const n = readSync(fd, buf, 0, buf.length, 0);
-		return subsubKindOf(buf.subarray(0, n).toString("utf8")) !== undefined;
+		// A full buffer is the start of a longer file: subsubKindOf then drops its last, perhaps cut, line.
+		return subsubKindOf(buf.subarray(0, n).toString("utf8"), n === buf.length) !== undefined;
 	} catch {
 		return false;
 	} finally {

@@ -108,10 +108,19 @@ function frontOf(text: string): { at: number; front: string; empty: boolean } | 
 	return front !== undefined ? { at: text.indexOf("\n") + 1, front, empty: false } : undefined;
 }
 
-/** The kind of note in the subsub property of the text's front matter, or undefined when it has none (or an empty one). */
-export function subsubKindOf(text: string): string | undefined {
-	const found = frontOf(text.replace(/^\uFEFF/, ""));
-	return (found && field(found.front, "subsub")) || undefined;
+/**
+ * The kind of note in the subsub property of the text's front matter: one of NOTE_KINDS or WORK_KINDS, or
+ * undefined (no front matter, no subsub, or a value that is not a kind). This is the one rule for "Sub-Sub
+ * wrote this": the write gate reads it from a file (ownedBySubsub) and from the text an edit would leave.
+ * `cut`: the text is only the start of the file. Then its last line, which may be cut short, is dropped, so a
+ * closing --- must have a line break after it: a "-----" line cut after three dashes does not close the block.
+ */
+export function subsubKindOf(text: string, cut = false): string | undefined {
+	let t = text.replace(/^\uFEFF/, "");
+	if (cut) t = t.slice(0, t.lastIndexOf("\n") + 1);
+	const found = frontOf(t);
+	const kind = found ? field(found.front, "subsub") : undefined;
+	return kind && (isNoteKind(kind) || isWorkKind(kind)) ? kind : undefined;
 }
 
 /**
