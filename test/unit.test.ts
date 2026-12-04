@@ -3062,6 +3062,176 @@ test("layout: every settings name in every settings folder is protected", async 
 	assert.ok(settingsPaths(root).includes(join(root, "Zotero", "zotero-agent.md")), "a mixed folder writes this name");
 });
 
+// ---------------------------------------------------------------- layout flat
+
+function flatFixtureFolder(style: string): string {
+	const root = mkdtempSync(join(tmpdir(), "subsub-names-"));
+	if (style === "flat") writeFileSync(join(root, "subsub-agent.md"), "x");
+	else for (const d of style === "lower" ? ["inbox", "literature", "zotero"] : ["Inbox", "Literature", "Zotero"]) mkdirSync(join(root, d));
+	return root;
+}
+
+test("layout names fixture: Sub-Sub and the Zotero server give the same names", async () => {
+	// The same file is read by the server (tests/fixtures/layout-names.json): both must give these names.
+	const { layoutStyle, noteName, workName } = await import("../src/layout.ts");
+	const rows: Array<{ style: string; fn: "note" | "work"; title: string; expected: string }> = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "layout-names.json"), "utf8"));
+	assert.ok(rows.length >= 34, "the fixture is read in full");
+	for (const row of rows) {
+		const v = flatFixtureFolder(row.style);
+		assert.equal(layoutStyle(v), row.style, `${row.style} ${row.title}`);
+		const got = (row.fn === "note" ? noteName : workName)(v, row.title);
+		assert.equal(got, row.expected, `${row.style} ${row.fn} ${JSON.stringify(row.title)}`);
+	}
+});
+
+test("layout flat: detection reads the exact names; folders win; a folder named sub-sub can be flat", async () => {
+	const { hasFlatMarker, layoutStyle } = await import("../src/layout.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-flat-"));
+	const mk = (name: string, files: string[] = [], dirs: string[] = []) => {
+		const f = join(root, name);
+		mkdirSync(f, { recursive: true });
+		for (const d of dirs) mkdirSync(join(f, d));
+		for (const x of files) writeFileSync(join(f, x), "x");
+		return f;
+	};
+	const onlyTags = mk("a", ["subsub-tags.md"]);
+	assert.equal(layoutStyle(onlyTags), "flat");
+	assert.ok(hasFlatMarker(onlyTags));
+	const mixed = mk("b", ["subsub-agent.md"], ["Inbox"]);
+	assert.equal(layoutStyle(mixed), "title", "folders win");
+	assert.ok(hasFlatMarker(mixed));
+	const mixedLower = mk("c", ["subsub-tags.md"], ["inbox"]);
+	assert.equal(layoutStyle(mixedLower), "lower", "folders win");
+	assert.ok(hasFlatMarker(mixedLower));
+	const empty = mk("d");
+	assert.equal(layoutStyle(empty), "title");
+	assert.ok(!hasFlatMarker(empty));
+	assert.ok(!hasFlatMarker(join(root, "missing")));
+	assert.equal(layoutStyle(join(root, "missing")), "title");
+	// The exact name decides: on a case-insensitive disk existsSync finds subsub-agent.md for this one.
+	const caps = mk("e", ["SUBSUB-AGENT.md"]);
+	assert.equal(layoutStyle(caps), "title");
+	assert.ok(!hasFlatMarker(caps));
+	const named = join(mk("f"), "sub-sub");
+	mkdirSync(named);
+	assert.equal(layoutStyle(named), "lower", "an empty folder named sub-sub is lower");
+	writeFileSync(join(named, "subsub-tags.md"), "x");
+	assert.equal(layoutStyle(named), "flat", "the marker makes it flat");
+});
+
+test("layout flat: the home folder is never flat", async () => {
+	const { hasFlatMarker, layoutStyle } = await import("../src/layout.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-home-"));
+	const home = join(root, "home");
+	mkdirSync(home);
+	writeFileSync(join(home, "subsub-agent.md"), "x");
+	const other = join(root, "other");
+	mkdirSync(other);
+	writeFileSync(join(other, "subsub-agent.md"), "x");
+	const link = join(root, "home-link");
+	symlinkSync(home, link);
+	const saved = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		assert.equal(layoutStyle(home), "title");
+		assert.ok(hasFlatMarker(home), "the marker is there; layoutStyle rules out home");
+		assert.equal(layoutStyle(link), "title", "a symlink to home is home too");
+		assert.equal(layoutStyle(other), "flat");
+	} finally {
+		if (saved === undefined) delete process.env.HOME;
+		else process.env.HOME = saved;
+	}
+	assert.equal(layoutStyle(home), "flat", "without the HOME override the folder is an ordinary flat folder");
+});
+
+test("layout flat: paths, subfolder names, settings and the three styles side by side", async () => {
+	const { dirName, layoutStyle, notePath, settingsTarget, SETTINGS_FILES_FLAT, FLAT_PREFIX } = await import("../src/layout.ts");
+	assert.equal(FLAT_PREFIX, "subsub-");
+	assert.deepEqual({ ...SETTINGS_FILES_FLAT }, { tags: "subsub-tags.md", rules: "subsub-agent.md", alerts: "subsub-alerts.md" });
+	const v = flatFixtureFolder("flat");
+	assert.equal(layoutStyle(v), "flat");
+	assert.equal(notePath(v, "Inbox", "Zotero import queue"), join(v, "subsub-import-queue.md"));
+	assert.equal(notePath(v, "Zotero", "Zotero tags"), join(v, "subsub-tags.md"));
+	assert.equal(notePath(v, "Research", "2026-12-04 Review"), join(v, "2026-12-04-review.md"));
+	assert.equal(notePath(v, "Literature", "smith2021"), join(v, "smith2021.md"));
+	assert.equal(notePath(v, "Syntheses", "Spirometry in COPD"), join(v, "spirometry-in-copd.md"));
+	assert.equal(notePath(v, "Inbox", "Copy request x", ".ris"), join(v, "subsub-copy-request-x.ris"));
+	for (const d of ["Inbox", "Literature", "Syntheses", "Research", "Zotero"] as const) assert.equal(dirName(v, d), v);
+	assert.equal(settingsTarget(v, "tags"), join(v, "subsub-tags.md"));
+	assert.equal(settingsTarget(v, "rules"), join(v, "subsub-agent.md"));
+	assert.equal(settingsTarget(v, "alerts"), join(v, "subsub-alerts.md"));
+	// an explicit style does not read the disk: a folder that does not exist yet
+	assert.equal(settingsTarget(join(v, "new"), "tags", "flat"), join(v, "new", "subsub-tags.md"));
+	// the folder styles do not change
+	const lo = flatFixtureFolder("lower");
+	assert.equal(notePath(lo, "Inbox", "Zotero import queue"), join(lo, "inbox", "zotero-import-queue.md"));
+	assert.equal(notePath(lo, "Research", "2026-12-04 Review"), join(lo, "research", "2026-12-04_review.md"));
+	assert.equal(settingsTarget(lo, "tags"), join(lo, "zotero", "zotero-tags.md"));
+	assert.equal(settingsTarget(lo, "alerts", "lower"), join(lo, "zotero", "literature-alerts.md"));
+	const ti = flatFixtureFolder("title");
+	assert.equal(notePath(ti, "Inbox", "Zotero import queue"), join(ti, "Inbox", "Zotero import queue.md"));
+	assert.equal(notePath(ti, "Zotero", "Zotero tags", ".txt"), join(ti, "Zotero", "Zotero tags.txt"));
+	assert.equal(settingsTarget(ti, "tags"), join(ti, "Zotero", "Zotero tags.md"));
+	// a style that is given decides the names, also for a folder that reads as another style
+	assert.equal(settingsTarget(ti, "tags", "lower"), join(ti, "Zotero", "zotero-tags.md"));
+});
+
+test("layout flat: work names keep one prefix and drop one leading word", async () => {
+	const { workName } = await import("../src/layout.ts");
+	const v = flatFixtureFolder("flat");
+	assert.equal(workName(v, "subsub"), "subsub");
+	assert.equal(workName(v, "subsub-"), "subsub");
+	assert.equal(workName(v, "SubSub"), "subsub");
+	assert.equal(workName(v, "subsub-zotero-tags"), "subsub-zotero-tags", "the word is dropped only when it is followed by a space");
+	assert.equal(workName(v, "2026-12-04 subsub-tag-review-05"), "subsub-2026-12-04-tag-review-05");
+	assert.equal(workName(v, "subsub\n"), "subsub", "a trailing newline is nothing, as in the server");
+	assert.equal(workName(v, "Zotero\ttags"), "subsub-tags");
+});
+
+test("layout flat: subsubFolder keeps a vault root; settingsPaths lists the flat names", async () => {
+	const { settingsPaths, subsubFolder } = await import("../src/layout.ts");
+	const v = mkdtempSync(join(tmpdir(), "subsub-vaultroot-"));
+	mkdirSync(join(v, ".obsidian"));
+	assert.equal(subsubFolder(v, "flat"), v);
+	assert.equal(subsubFolder(v), join(v, "Sub-Sub"));
+	assert.equal(subsubFolder(v, "folders"), join(v, "Sub-Sub"));
+	assert.equal(subsubFolder(join(v, "plain"), "flat"), join(v, "plain"));
+	const paths = settingsPaths(v);
+	for (const n of ["subsub-tags.md", "subsub-agent.md", "subsub-alerts.md"]) assert.ok(paths.includes(join(v, n)), n);
+	assert.ok(paths.includes(join(v, "Zotero", "Zotero tags.md")), "the folder names are still there");
+});
+
+test("layout flat: planMoves into a flat folder renames the settings and the Inbox files", async () => {
+	const { planMoves } = await import("../src/layout.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-flatmoves-"));
+	const old = join(root, "old");
+	mkdirSync(join(old, "Systems"), { recursive: true });
+	mkdirSync(join(old, "Inbox"));
+	mkdirSync(join(old, "Zotero"));
+	writeFileSync(join(old, "Systems", "Zotero tags.md"), "T");
+	writeFileSync(join(old, "Zotero", "Zotero agent.md"), "A");
+	writeFileSync(join(old, "Inbox", "Zotero tag review 3.md"), "r");
+	writeFileSync(join(old, "Inbox", "Literature alerts 2026-12-04.md"), "l");
+	writeFileSync(join(old, "Inbox", "Copy request 10.1000-xyz.md"), "c");
+	writeFileSync(join(old, "Inbox", "My own note.md"), "m");
+	const v = join(root, "flat");
+	const targets = (moves: Array<{ from: string; to: string }>) => Object.fromEntries(moves.map((m) => [m.from.slice(old.length + 1), m.to.slice(v.length + 1)]));
+	const expected = {
+		"Systems/Zotero tags.md": "subsub-tags.md",
+		"Zotero/Zotero agent.md": "subsub-agent.md",
+		"Inbox/Copy request 10.1000-xyz.md": "subsub-copy-request-10-1000-xyz.md",
+		"Inbox/Literature alerts 2026-12-04.md": "subsub-alerts-2026-12-04.md",
+		"Inbox/Zotero tag review 3.md": "subsub-tag-review-3.md",
+	};
+	assert.deepEqual(targets(planMoves(old, v, "flat")), expected, "the folder does not exist yet: the style is given");
+	// the same when the folder is flat on the disk and the style is not given; never over an existing file
+	mkdirSync(v);
+	writeFileSync(join(v, "subsub-tags.md"), "taken");
+	writeFileSync(join(v, "subsub-tag-review-3.md"), "taken");
+	const { "Systems/Zotero tags.md": _tags, "Inbox/Zotero tag review 3.md": _review, ...rest } = expected;
+	assert.deepEqual(targets(planMoves(old, v)), rest);
+});
+
 test("tui: a dialog of a pi that stopped closes; /import-queue goes to pi; a provider error is shown when the turn ends", async () => {
 	const { TuiApp } = await import("../src/tui.ts");
 	const { loadPalette } = await import("../src/tui-view.ts");
