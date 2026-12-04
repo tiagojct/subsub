@@ -117,7 +117,7 @@ function depth(r: ReadRequest): string[] {
  */
 export function readInstruction(r: ReadRequest): string {
 	const noteRule = r.flat
-		? `- The note is <citekey>.md in the root of the Sub-Sub folder. Front matter: type: ${typeFor("reading-note", r.flat.noteTypes)}, subsub: reading-note, date: ${r.date}, citekey, year, url (the DOI link, or the Zotero link when there is no DOI), the other properties of a literature note from the shared rules (not their type), and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`
+		? `- The note is <citekey>.md in the root of the Sub-Sub folder. Front matter: type: ${typeFor("reading-note", r.flat.noteTypes)}, subsub: reading-note, date: ${r.date}, citekey, year, url (the DOI link, or the Zotero link when there is no DOI), the other properties of a literature note from the shared rules (title, authors, evidence, created and so on), and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`
 		: `- The note is Literature/<citekey>.md in the Sub-Sub folder, with the front matter of a literature note from the shared rules plus type: reading-note and purpose: ${r.purpose}; evidence says what you read. If the note exists, do not overwrite it: add a section "## Reading ${r.date}: ${r.purpose}" at the end with edit, with the content below one heading level lower.`;
 	return [
 		`/read ${r.purpose} ${r.ref}`,

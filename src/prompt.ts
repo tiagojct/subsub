@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { NOTE_KINDS, typeFor } from "./flat.ts";
+import { localDate, NOTE_KINDS, typeFor } from "./flat.ts";
 import { layoutStyle } from "./layout.ts";
 import { fileURLToPath } from "node:url";
 import { type Mode, type SubsubConfig, who } from "./config.ts";
@@ -63,18 +63,24 @@ export interface PromptState {
 	zoteroDown?: boolean;
 }
 
-/** The Folder names text of a flat folder: how to read the folder names of the prompts, and the front matter of a new file. */
-function flatParagraph(noteTypes: Record<string, string>): string {
+/**
+ * The Folder names text of a flat folder: how to read the folder names of the prompts, the front matter of a new
+ * file and today's date. systemAddition runs before each run (before_agent_start), so the date is the day of the run.
+ */
+function flatParagraph(noteTypes: Record<string, string>, today = localDate()): string {
 	const mapping = NOTE_KINDS.map((kind) => `${kind}: ${typeFor(kind, noteTypes)}`).join("\n");
 	return [
 		"This Sub-Sub folder is flat: every file is in its root, with no subfolders. Read the folder names in the prompts this way:",
 		"- Inbox/ and Zotero/: the root, and the file name starts with subsub- (Inbox/Zotero import queue.md is subsub-import-queue.md; Inbox/Zotero tag review NN.md is subsub-tag-review-NN.md; Inbox/Literature alerts YYYY-MM-DD.md is subsub-alerts-YYYY-MM-DD.md; Inbox/Copy request <x>.md is subsub-copy-request-<x>.md; Inbox/Zotero topic proposal.md is subsub-topic-proposal.md; Inbox/Zotero tag mapping.md is subsub-tag-mapping.md; Zotero/Zotero tags.md is subsub-tags.md; Zotero/Zotero agent.md is subsub-agent.md; Zotero/Literature alerts.md is subsub-alerts.md).",
 		"- Literature/, Syntheses/ and Research/: the root, with a plain name.",
 		"- Research/.plans/<slug>.md is subsub-plan-<slug>.md; Research/.plans/<slug>-screening.md is subsub-screening-<slug>.md; Research/.plans/<slug>-screened.ris is subsub-screened-<slug>.ris.",
+		"Wikilinks follow the same names: [[Zotero tags]] is [[subsub-tags]], [[Zotero agent]] is [[subsub-agent]], [[Literature alerts]] is [[subsub-alerts]].",
+		"When an instruction asks for the notes in Inbox/, Literature/, Syntheses/ or Research/, use only the files in the root whose front matter has subsub (or whose name starts with subsub-); the other files are the user's own notes.",
 		"Name each new file in lowercase with hyphens, no accents and no underscores. A dated note is YYYY-MM-DD-slug.md. A literature or reading note is named by its citekey.",
-		"Every new file has, in its front matter: type, subsub (the kind of note) and date (YYYY-MM-DD, today). The kinds and their type:",
+		`Every new file has, in its front matter: type, subsub (the kind of note) and date (YYYY-MM-DD, today). Today is ${today}. The kinds and their type:`,
 		mapping,
 		"A literature review has the kind review.",
+		"A manuscript review (/review) has the kind review too.",
 		"Working files (subsub-...) have type: note and the kind tag-review, import-queue, alerts, copy-request, feedback, topic-proposal, tag-mapping, plan or screening. A literature-note or reading-note also has citekey, year and url (the DOI link, or the Zotero link when there is no DOI). These rules replace any type: line in the other instructions.",
 		'Never replace a note that is already in the folder and was not written by Sub-Sub. To add to it, edit it and append a section headed "## YYYY-MM-DD Sub-Sub".',
 	].join("\n");
@@ -88,13 +94,15 @@ export function systemAddition(mode: Mode, cfg: SubsubConfig, cwd: string, state
 			"# The Sub-Sub folder",
 			`The Sub-Sub folder is ${cfg.vault}. Folder names in these instructions (Inbox/, Literature/, Syntheses/, Research/, Zotero/) are inside it. Write notes there with absolute paths, even when the working folder is somewhere else.`,
 		);
-		if (layoutStyle(cfg.vault) === "lower") {
+		const style = layoutStyle(cfg.vault);
+		if (style === "lower") {
 			parts.push(
 				"# Folder names",
 				"This Sub-Sub folder uses lowercase names. Read Inbox/, Literature/, Syntheses/, Research/ and Zotero/ in the prompts as inbox/, literature/, syntheses/, research/ and zotero/. Name each new note as a slug: lowercase, hyphens, no accents. A dated note is YYYY-MM-DD_slug.md.",
 			);
+		} else if (style === "flat") {
+			parts.push("# Folder names", flatParagraph(cfg.noteTypes));
 		}
-		if (layoutStyle(cfg.vault) === "flat") parts.push("# Folder names", flatParagraph(cfg.noteTypes));
 	}
 	const shared = readIf(cfg.sharedRules);
 	if (shared) {

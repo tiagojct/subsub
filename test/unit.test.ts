@@ -2868,14 +2868,18 @@ test("layout lower: the prompt adds Folder names only in the lower style", async
 });
 
 test("systemAddition: flat layout paragraph", async () => {
-	const { NOTE_KINDS, typeFor } = await import("../src/flat.ts");
+	const { localDate, NOTE_KINDS, typeFor } = await import("../src/flat.ts");
 	const flat = flatNotesFolder();
+	const dayBefore = localDate();
 	const res = systemAddition("researcher", { ...CFG, vault: flat }, "/elsewhere");
+	const dayAfter = localDate();
+	const today = /Today is (\d{4}-\d{2}-\d{2})\./.exec(res)?.[1];
+	assert.ok(today === dayBefore || today === dayAfter, `the prompt gives the local day (${today})`);
 	assert.match(res, /# Folder names\n\nThis Sub-Sub folder is flat: every file is in its root, with no subfolders\./);
 	for (const part of ["literature-note: source", "synthesis: note", "subsub-import-queue.md", "A literature review has the kind review."]) assert.ok(res.includes(part), part);
 	// the mapping: one `kind: type` line for each kind, in NOTE_KINDS order
 	const mapping = NOTE_KINDS.map((k) => `${k}: ${typeFor(k, CFG.noteTypes)}`).join("\n");
-	assert.ok(res.includes(`The kinds and their type:\n${mapping}\nA literature review has the kind review.\nWorking files (subsub-...) have type: note`), "the mapping, then the review line, then the working files");
+	assert.ok(res.includes(`The kinds and their type:\n${mapping}\nA literature review has the kind review.\nA manuscript review (/review) has the kind review too.\nWorking files (subsub-...) have type: note`), "the mapping, then the review lines, then the working files");
 	// the whole paragraph, as the brief of the task gives it (the heading and the body are two parts, like the lowercase paragraph)
 	const body = res.indexOf("This Sub-Sub folder is flat");
 	const section = res.slice(res.indexOf("# Folder names"), res.indexOf("\n\n", body));
@@ -2888,10 +2892,13 @@ test("systemAddition: flat layout paragraph", async () => {
 			"- Inbox/ and Zotero/: the root, and the file name starts with subsub- (Inbox/Zotero import queue.md is subsub-import-queue.md; Inbox/Zotero tag review NN.md is subsub-tag-review-NN.md; Inbox/Literature alerts YYYY-MM-DD.md is subsub-alerts-YYYY-MM-DD.md; Inbox/Copy request <x>.md is subsub-copy-request-<x>.md; Inbox/Zotero topic proposal.md is subsub-topic-proposal.md; Inbox/Zotero tag mapping.md is subsub-tag-mapping.md; Zotero/Zotero tags.md is subsub-tags.md; Zotero/Zotero agent.md is subsub-agent.md; Zotero/Literature alerts.md is subsub-alerts.md).",
 			"- Literature/, Syntheses/ and Research/: the root, with a plain name.",
 			"- Research/.plans/<slug>.md is subsub-plan-<slug>.md; Research/.plans/<slug>-screening.md is subsub-screening-<slug>.md; Research/.plans/<slug>-screened.ris is subsub-screened-<slug>.ris.",
+			"Wikilinks follow the same names: [[Zotero tags]] is [[subsub-tags]], [[Zotero agent]] is [[subsub-agent]], [[Literature alerts]] is [[subsub-alerts]].",
+			"When an instruction asks for the notes in Inbox/, Literature/, Syntheses/ or Research/, use only the files in the root whose front matter has subsub (or whose name starts with subsub-); the other files are the user's own notes.",
 			"Name each new file in lowercase with hyphens, no accents and no underscores. A dated note is YYYY-MM-DD-slug.md. A literature or reading note is named by its citekey.",
-			"Every new file has, in its front matter: type, subsub (the kind of note) and date (YYYY-MM-DD, today). The kinds and their type:",
+			`Every new file has, in its front matter: type, subsub (the kind of note) and date (YYYY-MM-DD, today). Today is ${today}. The kinds and their type:`,
 			mapping,
 			"A literature review has the kind review.",
+			"A manuscript review (/review) has the kind review too.",
 			"Working files (subsub-...) have type: note and the kind tag-review, import-queue, alerts, copy-request, feedback, topic-proposal, tag-mapping, plan or screening. A literature-note or reading-note also has citekey, year and url (the DOI link, or the Zotero link when there is no DOI). These rules replace any type: line in the other instructions.",
 			'Never replace a note that is already in the folder and was not written by Sub-Sub. To add to it, edit it and append a section headed "## YYYY-MM-DD Sub-Sub".',
 		].join("\n"),
@@ -2907,6 +2914,20 @@ test("systemAddition: flat layout paragraph", async () => {
 	assert.doesNotMatch(systemAddition("researcher", { ...CFG, vault: title }, "/elsewhere"), /flat/);
 	assert.doesNotMatch(systemAddition("researcher", { ...CFG, vault: lower }, "/elsewhere"), /This Sub-Sub folder is flat|subsub-import-queue/);
 	for (const d of [flat, title, lower]) rmSync(d, { recursive: true, force: true });
+});
+
+test("systemAddition: the prompt is built for each run, so the flat paragraph has the day of that run", async () => {
+	const { localDate } = await import("../src/flat.ts");
+	const flat = flatNotesFolder();
+	const fp = fakePi();
+	await createSubsub(fp.pi as any, { config: { ...CFG, vault: flat }, bridge: new FakeBridge() as unknown as Bridge, doctor: () => "ok" });
+	const { ctx } = fakeCtx({ cwd: flat });
+	const before = localDate();
+	const out = await fp.handlers.before_agent_start[0]({ systemPrompt: "BASE" }, ctx);
+	const after = localDate();
+	assert.match(out.systemPrompt, /^BASE\n\n# Sub-Sub: /);
+	assert.ok(out.systemPrompt.includes(`Today is ${before}.`) || out.systemPrompt.includes(`Today is ${after}.`));
+	rmSync(flat, { recursive: true, force: true });
 });
 
 test("layout lower: moves, mixed folders, an empty sub-sub folder, a date before an underscore", async () => {
@@ -4372,7 +4393,8 @@ test("/read: the reading-note rule in a flat folder names the note in the root a
 	for (const purpose of ["background", "fact", "extract", "critique"] as const) {
 		const t = readInstruction({ ...base, purpose, fact: "the dose", question: "q1", flat });
 		assert.match(t, /- The note is <citekey>\.md in the root of the Sub-Sub folder\./, purpose);
-		assert.match(t, /Front matter: type: source, subsub: reading-note, date: 2026-12-04, citekey, year, url \(the DOI link, or the Zotero link when there is no DOI\)/, purpose);
+		assert.match(t, /Front matter: type: source, subsub: reading-note, date: 2026-12-04, citekey, year, url \(the DOI link, or the Zotero link when there is no DOI\), the other properties of a literature note from the shared rules \(title, authors, evidence, created and so on\), and purpose: /, purpose);
+		assert.doesNotMatch(t, /not their type/, purpose);
 		assert.ok(t.includes(`purpose: ${purpose}`), purpose);
 		assert.doesNotMatch(t, /Literature\/<citekey>|type: reading-note/, purpose);
 		assert.match(t, /If the note exists, do not overwrite it: add a section "## Reading 2026-12-04: /);
