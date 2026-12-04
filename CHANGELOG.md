@@ -2,6 +2,11 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
+## 1.3.1 (2026-12-04)
+
+- Sub-Sub builds with pi 1.6 and later. In pi 1.6, the Markdown component of the terminal returns a list that cannot be changed, and three places in Sub-Sub expected a list that can. Sub-Sub still needs pi 1.5, so nothing changes for you; the weekly test against the latest pi passes again.
+- README: screenshots of the browser view and of the approval dialog, the commands in two tables by mode, and how to update, remove and report a problem.
+
 ## 1.3.0 (2026-11-28)
 
 Selective imports across all three views, plus fixes for safety gates, session state, quote links and approvals. Nothing on the Stability page changes.
