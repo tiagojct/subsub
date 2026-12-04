@@ -1,6 +1,8 @@
 # Sub-Sub
 
 [![npm](https://img.shields.io/npm/v/@tiagojct/subsub.svg?style=flat-square&color=2c5d87)](https://www.npmjs.com/package/@tiagojct/subsub)
+[![Tests](https://img.shields.io/github/actions/workflow/status/tiagojct/subsub/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/tiagojct/subsub/actions/workflows/tests.yml)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.23238602-5f5c55.svg?style=flat-square)](https://doi.org/10.5281/zenodo.23238602)
 [![Website](https://img.shields.io/badge/website-subsub.tiagojacinto.eu-a33b14.svg?style=flat-square)](https://subsub.tiagojacinto.eu)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-5f5c55.svg?style=flat-square)](LICENSE)
 
@@ -8,7 +10,11 @@ Your research assistant, working from your own Zotero library.
 
 Sub-Sub reads what you already have, finds what you are missing in PubMed, Europe PMC and OpenAlex, and writes notes in Markdown. It also keeps the library in order: it imports, tags and repairs references, and shows you each change before it happens. It runs on your computer, in the browser or in the terminal. It is built on the [pi](https://pi.dev) agent and talks to Zotero through Zotero's local API.
 
-Website and guide: https://subsub.tiagojacinto.eu
+![Sub-Sub in the browser. The Researcher lists the library items on home spirometry in a table, then three recent works from PubMed that are not in the library, and offers to import them with a preview.](https://raw.githubusercontent.com/tiagojct/subsub/main/workshop/assets/img/web-view-light.webp)
+
+Sub-Sub in the browser. The papers in the screenshots are invented.
+
+[Install](#install) · [Use](#use) · [Commands](#commands) · [Settings](#settings) · [Privacy](#privacy) · [FAQ](#faq) · [Website and guide](https://subsub.tiagojacinto.eu)
 
 > "This mere painstaking burrower and grub-worm of a poor devil of a Sub-Sub appears to have gone through the long Vaticans and street-stalls of the earth, picking up whatever random allusions to whales he could anyways find in any book whatsoever."
 > Herman Melville, Moby-Dick (1851), the Extracts
@@ -22,7 +28,11 @@ Sub-Sub has two modes.
 
 Each mode can have its own model. Switch with `/researcher` and `/librarian`, or with the buttons in the browser view.
 
-Every library change works the same way in both modes:
+## How a library change happens
+
+Every library change works the same way in both modes: you see a preview, and nothing changes until you select Yes.
+
+<img src="https://raw.githubusercontent.com/tiagojct/subsub/main/workshop/assets/img/web-approval.webp" width="560" alt="The approval dialog in the browser. Its title is Apply tag items? It lists two items with the tags that the change adds and the tag that it removes, above the buttons No and Yes.">
 
 - The Zotero server computes the change first. Sub-Sub shows it to you (the tags it adds and the tags it removes) and applies it only when you select Yes. The check is in the program, so the model cannot skip it.
 - If you edit an item in Zotero while the preview is open, Sub-Sub shows you the new preview before it changes anything. Each change also sends the item's version, so a field you edit at the moment of writing is not overwritten.
@@ -34,8 +44,6 @@ Every library change works the same way in both modes:
 Sub-Sub writes literature notes, syntheses and reviews from what it read, with a source for every claim. It drafts text for your manuscript or thesis only when you ask, and marks the drafted text so that you can check it. It does not draft text for assignments, even when you ask.
 
 To learn to read papers yourself, use `/read`: Sub-Sub finds the passages and asks questions, and you write the answers. `/lit reading list: <topic>` gives a reading list with questions to read with, and no results.
-
-The [Commands page](https://subsub.tiagojacinto.eu/profiles/) lists the tools and commands of each mode.
 
 ## Requirements
 
@@ -74,6 +82,8 @@ If you already use pi, you can add Sub-Sub to it: `pi install npm:@tiagojct/subs
 
 Sub-Sub runs its Zotero server, [zotero-local-mcp](https://github.com/tiagojct/zotero-local-mcp), from PyPI with uv.
 
+To update, run the install command again. If you installed with npm, type `npm install -g @tiagojct/subsub`. To remove Sub-Sub, follow [Remove](https://subsub.tiagojacinto.eu/install/#remove). The [Install page](https://subsub.tiagojacinto.eu/install/) also says what the installers do, and has a section for the IT service of a managed computer.
+
 ## Use
 
 ```sh
@@ -82,18 +92,72 @@ subsub               # in the terminal
 subsub --librarian   # in the terminal, in the Librarian
 subsub tui           # on the whole terminal (full screen)
 subsub -c            # continue the last conversation
+subsub -r            # select an earlier conversation
+subsub --here        # work in the current folder, not in the Sub-Sub folder
 subsub --help        # all commands
 ```
 
-In the browser view, connect a model provider with the model button. In the terminal, type `/login`.
+For a first session, follow the [Guide](https://subsub.tiagojacinto.eu/guide/).
 
-The terminal has its own look, drawn like the website: a footer with the mode, the library, the model, the context in use and the cost; Sub-Sub's tools in plain words (`search the library: asthma`); and an approval screen for library changes (`y` applies, `n` or Esc leaves the library as it is, Enter does nothing; in an import of two items or more, Space leaves the current item out, and `y` imports the rest). `/notes`, `/library` and `/actions` open screens for your notes, a library search and the actions of the browser view; F2, F3, F4 and F5 (mode) are shortcuts; so are Alt+N, Alt+L, Alt+A and Alt+M where your terminal sends Alt (in macOS Terminal and iTerm2, Option types a symbol unless you turn on "Use Option as Meta key", and a Mac needs Fn with the F key unless the F keys are set as standard). Nothing is red: a failure is ink with a hollow mark and a word, and a removal is struck through. For terminals that cannot draw box glyphs, set `SUBSUB_ASCII=1`; `SUBSUB_REDUCE_MOTION=1` stops the working indicator from moving; `"look": false` in the settings brings back the plain screen.
+### In the browser
 
-`subsub tui` puts Sub-Sub on the whole terminal, as the browser view puts it in the browser: a conversation that scrolls, a side panel from 110 columns, the editor and the footer, with the same colours and screens. Besides the commands above, `/sessions` (or `/resume`) and `/new` change the conversation, `/model` chooses the model, `/login` connects a provider (an API key, or another provider that speaks the OpenAI API), `/restart` starts pi again in the same conversation, and `/quit` leaves (Ctrl+C twice also quits). `--light` or `--dark` set the colours when your terminal does not say. It does not have pi's other screens (`/settings`, `/tree`, `/fork`) or sign-in through a provider's website: use `subsub` or `subsub web` for them.
+`subsub web` opens Sub-Sub in your browser, and so does the Sub-Sub shortcut. Connect a model provider with the model button. Next to the conversation, the browser view has:
 
-The browser view also has a library search (each result can start `/read` or `/lit-note`), a notes pane that shows the notes of your Sub-Sub folder next to the conversation (note paths and `[[links]]` in replies open there), item checkboxes on multi-item imports so you can clear any item before selecting Yes, argument hints for the commands, and rename, delete (to `~/.subsub/trash`) and export for conversations.
+- A library search. Each result can start `/read` or `/lit-note`.
+- A notes pane, which shows the notes of your Sub-Sub folder. Note paths and `[[links]]` in replies open there.
+- Item checkboxes on an import of two items or more, so you can clear any item before you select Yes.
+- Argument hints for the commands.
+- Rename, delete (to `~/.subsub/trash`) and export for conversations.
 
-Commands in Sub-Sub:
+### In the terminal
+
+Type `subsub`, then `/login` to connect a model provider.
+
+The terminal has its own look, drawn like the website:
+
+- A footer shows the mode, the library, the model, the context in use and the cost.
+- Sub-Sub's tools show in plain words (`search the library: asthma`).
+- A library change opens an approval screen.
+- Nothing is red: a failure is ink with a hollow mark and a word, and a removal is struck through.
+
+| Key | What it does |
+|---|---|
+| `y` | On the approval screen, applies the change |
+| `n` or Esc | On the approval screen, leaves the library as it is |
+| Enter | On the approval screen, does nothing |
+| Space | In an import of two items or more, leaves the current item out; `y` then imports the rest |
+| F2 or Alt+N | Opens `/notes` |
+| F3 or Alt+L | Opens `/library` |
+| F4 or Alt+A | Opens `/actions` |
+| F5 or Alt+M | Switches the mode |
+
+The Alt keys work where your terminal sends Alt. In macOS Terminal and iTerm2, Option types a symbol unless you turn on "Use Option as Meta key". A Mac needs Fn with the F key unless the F keys are set as standard.
+
+To change the look:
+
+- `SUBSUB_ASCII=1` is for terminals that cannot draw box glyphs.
+- `SUBSUB_REDUCE_MOTION=1` stops the working indicator from moving.
+- `"look": false` in the settings brings back the plain screen.
+
+### On the whole terminal
+
+`subsub tui` puts Sub-Sub on the whole terminal, as the browser view puts it in the browser: a conversation that scrolls, a side panel from 110 columns, the editor and the footer, with the same colours and screens. `--light` or `--dark` set the colours when your terminal does not say.
+
+Besides the commands of the next section, it has these:
+
+| Command | What it does |
+|---|---|
+| `/sessions` (or `/resume`), `/new` | Earlier conversations; a new one |
+| `/model` | Chooses the model |
+| `/login` | Connects a provider (an API key, or another provider that speaks the OpenAI API) |
+| `/restart` | Starts pi again in the same conversation |
+| `/quit` | Leaves. Ctrl+C twice also quits |
+
+It does not have pi's other screens (`/settings`, `/tree`, `/fork`) or sign-in through a provider's website: use `subsub` or `subsub web` for them.
+
+### Commands
+
+In both modes:
 
 | Command | What it does |
 |---|---|
@@ -101,15 +165,20 @@ Commands in Sub-Sub:
 | `/subsub` | Zotero connection, mode, model and library counts |
 | `/history`, `/undo [id]` | Recent library changes; undo the last one or one by its id |
 | `/notes`, `/library`, `/actions` | Terminal screens: the notes in your Sub-Sub folder (the chosen note beside the list from 100 columns); a library search as you type (Enter starts `/read`, Ctrl+N `/lit-note`); the actions of the browser view as a list |
-| `/sessions`, `/new`, `/model`, `/restart`, `/quit` | In `subsub tui`: earlier conversations; a new one; the model; pi again in the same conversation; leave |
-| `/feedback [what happened]` | A draft bug report in `Inbox/`, with versions, `subsub doctor` and the last error, and without your folders, emails or keys. You post it on GitHub; Sub-Sub sends nothing |
-| `/ai-statement [uses]` | A draft statement on the use of AI for a manuscript, with the Sub-Sub version, its DOI and your models |
 | `/tag-batch [size]` | Tag items that have no topic, with your tag list |
 | `/clean-tags` | Find tags that are not in your tag list and propose fixes |
 | `/check-library` | Check the whole library: duplicates, retracted or corrected works, files without a parent item. One report, then one preview to tag retracted works `_retracted` |
 | `/import-queue [path]` | Import the references in the import queue note |
+| `/ai-statement [uses]` | A draft statement on the use of AI for a manuscript, with the Sub-Sub version, its DOI and your models |
+| `/feedback [what happened]` | A draft bug report in `Inbox/`, with versions, `subsub doctor` and the last error, and without your folders, emails or keys. You post it on GitHub; Sub-Sub sends nothing |
+
+In the Researcher only:
+
+| Command | What it does |
+|---|---|
 | `/read [reason] <citekey>` | Guided reading of one paper. Sub-Sub asks why you read it (background, one fact, extraction for a review, critique), finds the passages and asks questions; you write the answers. For extraction it adds a row to your extraction sheet in `Research/` |
 | `/lit <question>` | Literature review: the library first, then one merged search; an evidence table, agreement, disagreement and open questions; one note in `Research/`, with a flow of the counts (duplicates removed, already in the library, screened, read, used). On request, a RIS file of the screened works for Rayyan or Covidence |
+| `/lit reading list: <topic>` | A reading list with questions to read with, and no results |
 | `/compare <question or citekeys>` | A matrix of sources: claim, evidence, caveats, confidence |
 | `/lit-note <citekey>` | A literature note on one item, from its full text |
 | `/synthesis <topic>` | A synthesis of what the library says on a topic |
@@ -121,7 +190,7 @@ Commands in Sub-Sub:
 | `/digest [days] [topic]` | What changed in the last days: new notes, alerts, works worth reading |
 | `/request-copy <citekey, DOI or PMID>` | A draft email to the corresponding author for a paper that is not open access. You send it yourself |
 
-The library commands work in both modes; the research commands need the Researcher.
+The [Commands page](https://subsub.tiagojacinto.eu/profiles/) lists the tools and commands of each mode.
 
 To check or apply a tag review note from `Inbox/` outside Sub-Sub:
 
@@ -175,6 +244,10 @@ Sub-Sub also starts when Zotero is not running. The library line then says "Zote
 ### Can Sub-Sub use group libraries?
 
 Yes, for reading. The library search covers your own library and the group libraries in your Zotero, and marks each item from a group with the group's name. Sub-Sub can read, quote and write notes on items in a group, but it cannot change them (tags, fields, imports): change them in the Zotero window.
+
+## Report a problem
+
+Start with `subsub doctor` and the [Help page](https://subsub.tiagojacinto.eu/help/). If the problem continues, type `/feedback` and what happened, or select Report a problem in the browser. Sub-Sub writes a draft report in `Inbox/`. Read the draft, add what you expected, then post it as an issue on [GitHub](https://github.com/tiagojct/subsub/issues).
 
 ## Stability
 
