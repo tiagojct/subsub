@@ -459,6 +459,82 @@ test("subsub init and subsub doctor from the command line", { timeout: 180_000 }
 	assert.equal(doc.status, 1);
 });
 
+test("flat layout: init, a tag review from the server, the notes list and the gate", { timeout: 240_000 }, async () => {
+	const { spawnSync } = await import("node:child_process");
+	const { readdirSync } = await import("node:fs");
+	const { listNotes } = await import("../src/files.ts");
+	const home = mkdtempSync(join(tmpdir(), "subsub-flat-e2e-"));
+	// An Obsidian vault with a folder of the user's own (Templates/) and no Sub-Sub folders.
+	const flat = join(home, "Vault");
+	mkdirSync(join(flat, ".obsidian"), { recursive: true });
+	mkdirSync(join(flat, "Templates"));
+	writeFileSync(join(flat, ".obsidian", "app.json"), "{}");
+	writeFileSync(join(flat, "Templates", "daily.md"), "# Daily\n");
+	// The vault and vocabulary of the other tests must not reach this folder: init writes the env file that names them.
+	const env: NodeJS.ProcessEnv = {
+		...baseEnv,
+		SUBSUB_CONFIG: join(home, "config.json"),
+		ZOTERO_MCP_ENV: join(home, "zotero.env"),
+		SUBSUB_AGENT_DIR: join(home, "agent"),
+	};
+	delete env.ZOTERO_VAULT;
+	delete env.ZOTERO_VOCAB;
+	const cli = join(ROOT, "bin", "subsub.js");
+	const init = spawnSync(process.execPath, [cli, "init", "--yes", "--layout", "flat", "--folder", flat, "--tags", "health-informatics", "--name", "Ana"], { env, encoding: "utf8" });
+	assert.equal(init.status, 0, init.stderr);
+	assert.ok(existsSync(join(flat, "subsub-agent.md")) && existsSync(join(flat, "subsub-tags.md")));
+	assert.ok(!existsSync(join(flat, "Zotero")) && !existsSync(join(flat, "Inbox")) && !existsSync(join(flat, "Sub-Sub")), "no Sub-Sub folders");
+	const cfg = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+	// run the server from this checkout, not from PyPI; the model comes from the fake provider of the other tests
+	writeFileSync(join(home, "config.json"), JSON.stringify({ ...cfg, serverDir: ZLM, models: {}, defaultMode: "researcher" }));
+	const doc = spawnSync(process.execPath, [cli, "doctor"], { env, encoding: "utf8", timeout: 120_000 });
+	assert.match(doc.stdout, /ok +Sub-Sub folder .*\(flat layout\)/);
+	assert.match(doc.stdout, /ok +Zotero server +from /);
+	assert.match(doc.stdout, /ok +Zotero +reachable/);
+
+	// A note of the user's own, in the root: no front matter, no subsub- name.
+	const mine = "My own thoughts on Smith 2021.\n";
+	writeFileSync(join(flat, "smith2021.md"), mine);
+
+	const pi = new Pi(env, flat, ["-e", join(ROOT, "extensions", "subsub.ts"), "--provider", "fake", "--model", "fake-model"]);
+	try {
+		script = [
+			{ tool: { name: "zotero_write_tag_review", args: { path: "Zotero tag review 1", rows: [{ key: "AAAA2222", tags: ["topic/medical-informatics"], reason: "reference values for adults" }], intro: "Flat layout check." } } },
+			{ tool: { name: "write", args: { path: join(flat, "Templates", "x.md"), content: "# x\n" } } },
+			{ tool: { name: "write", args: { path: join(flat, "smith2021.md"), content: "# Replaced\n" } } },
+			{ text: "Done." },
+		];
+		requests.length = 0;
+		await pi.prompt("Propose tags for AAAA2222 in a note, then write two notes");
+		const tools = requests.at(-1)!.messages.filter((m: any) => m.role === "tool");
+		assert.equal(tools.length, 3, JSON.stringify(tools).slice(0, 600));
+
+		// The server wrote the tag review in the root, with the subsub property and the vocabulary of the flat folder
+		const reviews = readdirSync(flat).filter((n) => /^subsub-tag-review-.*\.md$/.test(n));
+		assert.equal(reviews.length, 1, `${readdirSync(flat)}; ${JSON.stringify(tools[0]).slice(0, 400)}`);
+		const review = readFileSync(join(flat, reviews[0]), "utf8");
+		assert.match(review, /^---\n(?:[\s\S]*?\n)?subsub: tag-review\n[\s\S]*?---\n/);
+		assert.match(review, /\| AAAA2222 \|[^\n]*topic\/medical-informatics/);
+		assert.ok(JSON.stringify(tools[0]).includes(reviews[0]), "the tool result names the note");
+
+		// The notes list: Sub-Sub's files in the root, not the user's own note and not the folders
+		const listed = listNotes(flat).map((n) => n.rel).sort();
+		assert.deepEqual(listed, ["subsub-agent.md", "subsub-tags.md", reviews[0]].sort());
+
+		// The gate: a subfolder is refused without a question; a user's note is not replaced
+		const templates = JSON.stringify(tools[1]);
+		assert.match(templates, /Sub-Sub does not write there: it is in a subfolder of the vault \(Templates\)/);
+		assert.ok(!existsSync(join(flat, "Templates", "x.md")));
+		const smith = JSON.stringify(tools[2]);
+		assert.match(smith, /smith2021\.md is Ana's own note\. Do not replace it\./);
+		assert.equal(readFileSync(join(flat, "smith2021.md"), "utf8"), mine);
+		assert.equal(pi.confirms.length, 0, "neither refusal asked a question");
+		assert.deepEqual(readdirSync(flat).filter((n) => !n.endsWith(".md")).sort(), [".obsidian", "Templates"], "no new folder");
+	} finally {
+		pi.kill();
+	}
+});
+
 // ---------------------------------------------------------------- the web view
 
 type Reply = { status: number; headers: Record<string, any>; body: string };
