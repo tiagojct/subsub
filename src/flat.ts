@@ -99,11 +99,19 @@ const EMPTY_FRONT = /^---\r?\n---(?:\r?\n|$)/;
 /**
  * The front matter of a text: where its lines start (after the opening --- line) and its lines.
  * An empty block (---, ---) is a front matter with no lines. Undefined when the text has none.
+ * The empty block is tested first: a text that starts ---, --- and has a rule (---) further down
+ * has an empty front matter, not one that runs to the rule.
  */
 function frontOf(text: string): { at: number; front: string; empty: boolean } | undefined {
+	if (EMPTY_FRONT.test(text)) return { at: text.indexOf("\n") + 1, front: "", empty: true };
 	const front = frontMatter(text);
-	if (front !== undefined) return { at: text.indexOf("\n") + 1, front, empty: false };
-	return EMPTY_FRONT.test(text) ? { at: text.indexOf("\n") + 1, front: "", empty: true } : undefined;
+	return front !== undefined ? { at: text.indexOf("\n") + 1, front, empty: false } : undefined;
+}
+
+/** The kind of note in the subsub property of the text's front matter, or undefined when it has none (or an empty one). */
+export function subsubKindOf(text: string): string | undefined {
+	const found = frontOf(text.replace(/^\uFEFF/, ""));
+	return (found && field(found.front, "subsub")) || undefined;
 }
 
 /**
@@ -215,4 +223,42 @@ export function attachmentFolder(vault: string): string {
 	const target = resolve(vault, sub);
 	if (target === root || !target.startsWith(root + sep)) return vault;
 	return join(vault, sub);
+}
+
+/** The lines of a text for a preview: the line breaks of the text, without the empty line after a final break. */
+function linesOf(text: string): string[] {
+	const lines = text.split(/\r?\n/);
+	if (lines.at(-1) === "") lines.pop();
+	return lines;
+}
+
+/** Each line with its sign (- or +), at most `max` lines, then a line that counts the rest. */
+function signed(sign: "-" | "+", text: string, max: number): string[] {
+	const lines = linesOf(text);
+	const out = lines.slice(0, max).map((line) => (line ? `${sign} ${line}` : sign));
+	if (lines.length > max) out.push(`${sign} ... (${lines.length - max} more lines)`);
+	return out;
+}
+
+/**
+ * What a write or an edit changes, for the question to the user before Sub-Sub changes a note of theirs.
+ * An edit: each replacement as its old lines (-) and its new lines (+), each side cut to 20 lines, with a
+ * blank line between replacements. A write: the first 40 lines of the content.
+ */
+export function changePreview(name: "write" | "edit", input: Record<string, unknown>): string {
+	if (name === "write") {
+		const lines = linesOf(String(input.content ?? ""));
+		const shown = lines.slice(0, 40);
+		if (lines.length > 40) shown.push(`... (${lines.length - 40} more lines)`);
+		return shown.join("\n");
+	}
+	// pi turns the one-edit form (oldText and newText at the top) into edits before the hook; both are read here.
+	const edits = Array.isArray(input.edits) ? [...input.edits] : [];
+	if (typeof input.oldText === "string" && typeof input.newText === "string") edits.push({ oldText: input.oldText, newText: input.newText });
+	return edits
+		.map((e) => {
+			const edit = (e ?? {}) as { oldText?: unknown; newText?: unknown };
+			return [...signed("-", String(edit.oldText ?? ""), 20), ...signed("+", String(edit.newText ?? ""), 20)].join("\n");
+		})
+		.join("\n\n");
 }

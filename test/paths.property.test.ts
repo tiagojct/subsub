@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { buildPolicy, isSecret, judgePath, normalizeToolPath } from "../src/paths.ts";
@@ -107,4 +107,44 @@ test("secret files: spellings of a protected file are all secret", () => {
 		if (before === undefined) delete process.env.SUBSUB_AGENT_DIR;
 		else process.env.SUBSUB_AGENT_DIR = before;
 	}
+});
+
+const IMAGES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
+const FLAT_SEGMENTS = ["Templates", "Attachments", "attachments", "New", "Café", "Café", "..", ".", "", "x.md", "fig.png", "FIG.PNG", "subsub-x.md", "smith2021.md", "notes", "Link"];
+
+test("flat gate: no write is allowed in a subfolder outside the attachment folder", () => {
+	if (process.platform === "win32") return; // links and separators here are POSIX
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "subsub-flatprop-")));
+	const vault = join(root, "Vault");
+	for (const d of [join(vault, ".obsidian"), join(vault, "Templates"), join(vault, "Attachments"), join(vault, "Café"), join(root, "Outside")]) mkdirSync(d, { recursive: true });
+	writeFileSync(join(vault, ".obsidian", "app.json"), JSON.stringify({ attachmentFolderPath: "Attachments" }));
+	writeFileSync(join(vault, "subsub-agent.md"), "rules");
+	writeFileSync(join(vault, "smith2021.md"), "# mine\n");
+	symlinkSync(join(vault, "Templates"), join(vault, "Link"), "dir");
+	const policy = buildPolicy({ vault, cwd: root, serverDir: join(root, "server"), packageDir: join(root, "pkg") });
+	assert.ok(policy.flat, "the folder is flat");
+	const norm = (p: string) => (FOLD ? p.normalize("NFC").toLowerCase() : p.normalize("NFC"));
+	const r = rng(20261204);
+	const pick = <T>(xs: T[]) => xs[Math.floor(r() * xs.length)];
+	let inSubfolders = 0;
+	for (let i = 0; i < 4000; i++) {
+		let tail = Array.from({ length: 1 + Math.floor(r() * 4) }, () => pick(FLAT_SEGMENTS)).join("/");
+		if (FOLD && r() < 0.3) tail = tail.toUpperCase();
+		if (r() < 0.2) tail += "/";
+		let p = r() < 0.8 ? tail : `${vault}/${tail}`;
+		if (r() < 0.2) p = p.replace(/\//g, "//");
+		const raw = r() < 0.1 ? `@${p}` : p;
+		const target = normalizeToolPath(raw, vault);
+		// The model: where the path lands once the link (Link -> Templates) is followed.
+		const landed = norm(resolve(vault, p).replace(new RegExp(`^${vault.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/link(?=/|$)`, FOLD ? "i" : ""), join(vault, "Templates")));
+		const v = norm(vault);
+		if (!landed.startsWith(v + sep)) continue;
+		const parts = relative(v, landed).split(sep).filter(Boolean);
+		if (parts.length < 2) continue;
+		const imageInAttachments = parts[0] === norm("Attachments") && IMAGES.includes(extname(landed).toLowerCase());
+		if (imageInAttachments) continue;
+		inSubfolders++;
+		assert.equal(judgePath(target, policy).ok, false, `${raw}: the gate allows a write in a subfolder (${parts[0]})`);
+	}
+	assert.ok(inSubfolders > 1000, `enough paths in subfolders (${inSubfolders})`);
 });

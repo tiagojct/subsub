@@ -6,11 +6,12 @@
  * so a link inside the vault that points elsewhere is judged by its target.
  */
 
-import { existsSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { settingsPaths } from "./layout.ts";
+import { attachmentFolder, subsubKindOf } from "./flat.ts";
+import { FLAT_PREFIX, layoutStyle, settingsPaths } from "./layout.ts";
 
 export function normalizeToolPath(raw: string, cwd: string): string {
 	let p = String(raw ?? "").trim();
@@ -61,6 +62,11 @@ export interface PathPolicy {
 	allowed: string[];
 	/** Files and folders that always need a question (rules, config, code). */
 	protectedPaths: string[];
+	/**
+	 * A flat Sub-Sub folder (layout.ts): its root, which is also the user's vault with their own notes,
+	 * and the attachment folder (the root when the vault has none). Both resolved like the targets.
+	 */
+	flat?: { root: string; attachments: string };
 }
 
 export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; starbuckDir?: string; packageDir: string }): PathPolicy {
@@ -90,10 +96,16 @@ export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: stri
 			...settingsPaths(v),
 		);
 	}
-	return { allowed, protectedPaths };
+	const flat = opts.vault && layoutStyle(opts.vault) === "flat" ? { root: realish(opts.vault), attachments: realish(attachmentFolder(realish(opts.vault))) } : undefined;
+	return { allowed, protectedPaths, ...(flat ? { flat } : {}) };
 }
 
-export type PathVerdict = { ok: true } | { ok: false; why: string };
+/**
+ * ok, or why not. `refuse`: Sub-Sub does not write there, and asks nothing. `userNote`: the file is one of
+ * the user's own notes in a flat folder; an edit needs the user's Yes after a preview, a write is refused.
+ * Any other "not ok" asks the user as before.
+ */
+export type PathVerdict = { ok: true } | { ok: false; why: string; refuse?: true; userNote?: true };
 
 export function judgePath(target: string, policy: PathPolicy): PathVerdict {
 	const hit = policy.protectedPaths.find((p) => within(target, p));
@@ -104,7 +116,80 @@ export function judgePath(target: string, policy: PathPolicy): PathVerdict {
 	// Only the part inside the folder counts, so a vault under ~/.something still works.
 	const hidden = relative(root, target).split(/[\\/]/).find((part) => part.startsWith(".") && part !== "." && part !== "..");
 	if (hidden) return { ok: false, why: `it is in a hidden folder or file (${hidden})` };
+	if (policy.flat && within(target, policy.flat.root)) return judgeFlat(target, policy.flat);
 	return { ok: true };
+}
+
+/** The images that Sub-Sub may write into the attachment folder of a flat folder (figures cut from PDFs). */
+const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
+
+/**
+ * The names of target below root, as written in target. Both are absolute and normalised (realish), and
+ * target is within root, so root has as many names as the start of target (within ignores case where
+ * the file system does).
+ */
+function namesBelow(target: string, root: string): string[] {
+	const names = (p: string) => p.split(/[\\/]/).filter(Boolean);
+	return names(target).slice(names(root).length);
+}
+
+/** The file system entry at path, without following a link; undefined when there is none, "unknown" when it cannot be read. */
+function entry(path: string): Stats | undefined | "unknown" {
+	try {
+		return lstatSync(path);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		return code === "ENOENT" || code === "ENOTDIR" ? undefined : "unknown";
+	}
+}
+
+/**
+ * The rules of a flat folder, for a target in it. The root holds the user's own notes, so the place alone does
+ * not protect them: Sub-Sub may create a file in the root and change its own files (a subsub- name, or a front
+ * matter with subsub); any other file in the root is the user's. Subfolders are the user's (Templates/ and the
+ * rest); the one exception is an image in the attachment folder. A link that leads nowhere is refused: a write
+ * would follow it and create the file wherever it points (a link that leads somewhere is already resolved).
+ */
+function judgeFlat(target: string, flat: { root: string; attachments: string }): PathVerdict {
+	const names = namesBelow(target, flat.root);
+	if (!names.length) return { ok: false, refuse: true, why: "it is the vault folder itself, not a file in it" };
+	for (let i = 1; i <= names.length; i++) {
+		const e = entry(join(flat.root, ...names.slice(0, i)));
+		if (e !== "unknown" && e?.isSymbolicLink()) return { ok: false, refuse: true, why: `it goes through a link that leads nowhere (${names[i - 1]})` };
+	}
+	const subfolder: PathVerdict = { ok: false, refuse: true, why: `it is in a subfolder of the vault (${names[0]}); in the flat layout Sub-Sub writes only in the root` };
+	if (names.length > 1) {
+		const { root, attachments } = flat;
+		// The attachment folder counts only when it is a folder inside the root (not the root, not a link out of it or above it).
+		const hasAttachmentFolder = within(attachments, root) && !within(root, attachments);
+		const inAttachments = hasAttachmentFolder && within(target, attachments) && !within(attachments, target);
+		return inAttachments && IMAGE_EXTENSIONS.includes(extname(target).toLowerCase()) ? { ok: true } : subfolder;
+	}
+	const e = entry(target);
+	if (e === undefined) return { ok: true };
+	if (e !== "unknown" && e.isDirectory()) return subfolder;
+	if (names[0].toLowerCase().startsWith(FLAT_PREFIX)) return { ok: true };
+	// Only a regular file is read: opening a named pipe would wait for ever.
+	if (e !== "unknown" && e.isFile() && ownedBySubsub(target)) return { ok: true };
+	return { ok: false, userNote: true, why: `it is your own note (${names[0]}), not one Sub-Sub wrote` };
+}
+
+/**
+ * True when the file's front matter has the subsub property (the kind of note Sub-Sub wrote) with a value.
+ * Only the first 8 KB are read; a front matter longer than that, or a file that cannot be read, is not Sub-Sub's.
+ */
+export function ownedBySubsub(path: string): boolean {
+	let fd: number | undefined;
+	try {
+		fd = openSync(path, "r");
+		const buf = Buffer.alloc(8192);
+		const n = readSync(fd, buf, 0, buf.length, 0);
+		return subsubKindOf(buf.subarray(0, n).toString("utf8")) !== undefined;
+	} catch {
+		return false;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
 }
 
 /** Files with keys and passwords: the model may not read them, even when you ask. */

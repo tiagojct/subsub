@@ -52,6 +52,7 @@ import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts"
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
 import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
 import { dirName, noteName } from "./layout.ts";
+import { changePreview, checkFlatNote, subsubKindOf } from "./flat.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
 import { activeTools, duplicateServerTool, gateKind, NO_GATE, SERVER_PREFIXES, toolsFor, unavailableReason, outboundProblem } from "./roles.ts";
@@ -765,11 +766,36 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 		if (benchOut) return benchGate(name, input, kind, ctx.cwd, ctx.signal);
 		if (kind === "path") {
 			const target = normalizeToolPath(String(input.path ?? ""), ctx.cwd);
-			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal);
+			const policy = policyFor(ctx.cwd);
+			// The flat layout's refusals come first: no note check and no question for a write that cannot happen.
+			const verdict = judgePath(target, policy);
+			if (!verdict.ok && verdict.refuse) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
+			const note = basename(target);
+			if (!verdict.ok && verdict.userNote && name === "write") {
+				const today = new Date().toISOString().slice(0, 10);
+				return { block: true, reason: `${note} is ${user}'s own note. Do not replace it. To add to it, use edit and append a section at the end headed "## ${today} Sub-Sub"; ${user} sees the change and decides.` };
+			}
+			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal, policy.flat?.root);
 			if (noteProblem) return { block: true, reason: noteProblem };
-			const verdict = judgePath(target, policyFor(ctx.cwd));
 			if (verdict.ok) return undefined;
 			if (!ctx.hasUI) return { block: true, reason: `Writing ${target} needs ${user}'s approval: ${verdict.why}.` };
+			if (verdict.userNote) {
+				// An edit must not give the note the subsub property: Sub-Sub would then treat it as its own and replace it without asking.
+				if (name === "edit" && Array.isArray(input.edits)) {
+					let after: string | undefined;
+					try {
+						after = await editedText(readFileSync(target, "utf8"), input.edits as Array<{ oldText?: unknown; newText?: unknown }>);
+					} catch {
+						/* the edit tool reports it */
+					}
+					if (after !== undefined && subsubKindOf(after) !== undefined) {
+						return { block: true, reason: `That edit gives ${note} the subsub property, which marks a note that Sub-Sub wrote, but ${note} is ${user}'s own note. Leave its front matter as it is and edit again.` };
+					}
+				}
+				// After the note check, so the preview shows the edit as it will run (with its page links).
+				const ok = await approve(ctx, L(`Sub-Sub: change your note ${note}?`, `Sub-Sub: alterar a sua nota ${note}?`), changePreview("edit", input));
+				return ok ? undefined : { block: true, reason: `${user} did not allow the change to that note.` };
+			}
 			const ok = await approve(ctx, `Sub-Sub: ${name} ${target}?`, L(`Asking because ${verdict.why}.`, `Pergunto porque: ${verdict.why}.`));
 			return ok ? undefined : { block: true, reason: `${user} did not allow writing to that file.` };
 		}
@@ -780,7 +806,12 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			// A file the tool writes is judged like any file write: protected files stay protected.
 			if (typeof input.output_path === "string") {
 				const verdict = judgePath(normalizeToolPath(input.output_path, ctx.cwd), policyFor(ctx.cwd));
-				if (!verdict.ok && /protected|hidden/.test(verdict.why)) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
+				if (!verdict.ok && (verdict.refuse || /protected|hidden/.test(verdict.why))) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
+				// A file of the user's own in a flat folder: the question says that the tool replaces it.
+				if (!verdict.ok && verdict.userNote) {
+					const ok = await approve(ctx, L(`Sub-Sub: run ${name}?`, `Sub-Sub: executar ${name}?`), `${describeArgs(input)}\n\n${L(`It replaces a file of yours: ${verdict.why}.`, `Substitui um ficheiro seu: ${verdict.why}.`)}`);
+					return ok ? undefined : { block: true, reason: `${user} did not approve. Ask what to change.` };
+				}
 			}
 			const ok = await approve(ctx, L(`Sub-Sub: run ${name}?`, `Sub-Sub: executar ${name}?`), describeArgs(input));
 			return ok ? undefined : { block: true, reason: `${user} did not approve. Ask what to change.` };
@@ -863,10 +894,16 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 
 	/**
 	 * A literature note (front matter with a citekey) must state its evidence, and a note written
-	 * from the full text may quote only what the full text says; see notes.ts.
+	 * from the full text may quote only what the full text says; see notes.ts. In a flat folder
+	 * (flatRoot), a new note in the root must first have the flat front matter (checkFlatNote).
 	 */
-	async function literatureNoteProblem(name: string, target: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<string | undefined> {
+	async function literatureNoteProblem(name: string, target: string, input: Record<string, unknown>, signal?: AbortSignal, flatRoot?: string): Promise<string | undefined> {
 		if (!target.toLowerCase().endsWith(".md")) return undefined;
+		// A new note in the root of a flat folder says what it is in its front matter (flat.ts).
+		if (flatRoot && name === "write" && within(dirname(target), flatRoot) && within(flatRoot, dirname(target)) && !existsSync(target)) {
+			const flatProblem = checkFlatNote(String(input.content ?? ""), cfg.noteTypes);
+			if (flatProblem) return flatProblem;
+		}
 		let text: string | undefined;
 		let before = "";
 		if (name === "write") text = String(input.content ?? "");
