@@ -40,11 +40,14 @@ export function checkLiteratureNote(text: string): string | undefined {
 }
 
 /** The text of a file after edits[], each oldText matched exactly against the original. The fallback of editedText. */
-export function applyEdits(current: string, edits: Array<{ oldText?: unknown; newText?: unknown }>): string {
+export function applyEdits(current: string, edits: Array<{ oldText?: unknown; newText?: unknown }>): string | undefined {
 	let out = current;
 	for (const e of edits) {
 		const oldText = String(e.oldText ?? "");
-		if (oldText && out.includes(oldText)) out = out.replace(oldText, () => String(e.newText ?? ""));
+		// Like pi's edit tool: each oldText must be there exactly once, or the edit does not apply.
+		const at = oldText ? out.indexOf(oldText) : -1;
+		if (at < 0 || out.indexOf(oldText, at + 1) >= 0) return undefined;
+		out = out.replace(oldText, () => String(e.newText ?? ""));
 	}
 	return out;
 }

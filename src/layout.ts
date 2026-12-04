@@ -114,6 +114,18 @@ export function hasFlatMarker(folder: string): boolean {
 	return FLAT_MARKERS.some((n) => names.includes(n));
 }
 
+/** The exact names of the Sub-Sub note folders in both styles (Inbox, inbox, ..., Zotero, zotero). */
+export const SUBSUB_DIRS: readonly string[] = [...TITLE_DIRS, ...LOWER_DIRS];
+
+/**
+ * True when the write gate treats the folder as flat: it holds a flat marker (subsub-agent.md or subsub-tags.md,
+ * exact names) and is not the home folder, whatever subfolders it has. Naming is another matter (layoutStyle:
+ * folders win). A folder that was flat keeps the flat gate when a folder with a Sub-Sub name appears in it.
+ */
+export function flatGateOn(folder: string): boolean {
+	return hasFlatMarker(folder) && !isHome(folder);
+}
+
 function dirIn(folder: string, dir: NoteDir, names: string[], style: LayoutStyle): string {
 	if (style === "flat") return folder;
 	if (names.includes(dir)) return join(folder, dir);

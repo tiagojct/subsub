@@ -2376,7 +2376,7 @@ test("literature notes: evidence field required, page numbers only from the full
 	assert.equal(checkLiteratureNote(note('evidence: "abstract"\n')), undefined);
 	assert.match(checkLiteratureNote(note("evidence: abstract\n", "> quote (p. 4)"))!, /gives page numbers/);
 	assert.match(checkLiteratureNote(note("evidence: metadata\n", "see pages 3-5"))!, /gives page numbers/);
-	assert.equal(applyEdits("a b a", [{ oldText: "a", newText: "$&c" }]), "$&c b a");
+	assert.equal(applyEdits("a b c", [{ oldText: "a", newText: "$&c" }]), "$&c b c");
 
 	// through the gate: write and edit of a note in the vault
 	const { toolCall } = await setup();
@@ -3585,9 +3585,13 @@ async function flatPolicy(dir: string) {
 	return buildPolicy({ vault: dir, cwd: dir, serverDir: join(dir, "..", "srv"), packageDir: join(dir, "..", "pkg") });
 }
 
-async function flatHook(dir: string, opts: { confirm?: boolean; hasUI?: boolean } = {}) {
+async function flatHook(dir: string, opts: { confirm?: boolean; hasUI?: boolean; extraTools?: string[] } = {}) {
 	const fp = fakePi();
-	await createSubsub(fp.pi as any, { config: { ...CFG, vault: dir }, bridge: new FakeBridge() as unknown as Bridge });
+	const bridge = new FakeBridge();
+	for (const fullName of opts.extraTools ?? []) {
+		bridge.tools.push({ server: "zotero", name: fullName.replace(/^zotero_/, ""), fullName, description: `desc ${fullName}`, inputSchema: { type: "object", properties: {} } });
+	}
+	await createSubsub(fp.pi as any, { config: { ...CFG, vault: dir }, bridge: bridge as unknown as Bridge });
 	const { ctx, asked } = fakeCtx({ confirm: opts.confirm ?? false, hasUI: opts.hasUI ?? true, cwd: dir });
 	for (const h of fp.handlers.session_start) await h({ reason: "startup" }, ctx);
 	const call = (toolName: string, input: Record<string, unknown>) => fp.handlers.tool_call[0]({ toolName, input }, ctx);
@@ -3769,7 +3773,6 @@ test("folder layouts: verdicts unchanged", async () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "subsub-folders-")));
 	for (const d of ["Inbox", "Literature", "Templates", ".obsidian"]) mkdirSync(join(dir, d));
 	writeFileSync(join(dir, ".obsidian", "app.json"), JSON.stringify({ attachmentFolderPath: "Attachments" }));
-	writeFileSync(join(dir, "subsub-agent.md"), "x"); // a marker does not make a folder with subfolders flat
 	writeFileSync(join(dir, "smith2021.md"), "# mine\n");
 	writeFileSync(join(dir, "Literature", "jones2020.md"), "---\ncitekey: jones2020\n---\n");
 	const policy = buildPolicy({ vault: dir, cwd: dir, serverDir: join(dir, "..", "srv"), packageDir: join(dir, "..", "pkg") });
@@ -3878,7 +3881,7 @@ test("flat gate: the session keeps its flat decision when a Sub-Sub folder name 
 	const { call, asked } = await flatHook(dir, { confirm: false });
 	writeFileSync(join(dir, "Inbox"), "x"); // made by hand, or by any way the gate does not see
 	const opts = { vault: dir, cwd: dir, serverDir: join(dir, "..", "srv"), packageDir: join(dir, "..", "pkg") };
-	assert.equal(buildPolicy(opts).flat, undefined, "the disk alone now says folders");
+	assert.ok(buildPolicy(opts).flat, "the disk alone still gates it as flat: the marker decides (fix round 2)");
 	const pinned = buildPolicy({ ...opts, flat: true });
 	assert.equal((judgePath(join(dir, "smith2021.md"), pinned) as { userNote?: true }).userNote, true);
 	assert.equal((judgePath(join(dir, "Templates", "daily.md"), pinned) as { refuse?: true }).refuse, true);
@@ -3889,7 +3892,7 @@ test("flat gate: the session keeps its flat decision when a Sub-Sub folder name 
 	assert.equal(asked.length, 0);
 	rmSync(join(dir, "Inbox"));
 	mkdirSync(join(dir, "Inbox"));
-	assert.equal((judgePath(join(dir, "Inbox", "x.md"), pinned) as { refuse?: true }).refuse, true, "a folder made by hand is a subfolder");
+	assert.deepEqual(judgePath(join(dir, "Inbox", "x.md"), pinned), { ok: true }, "an Inbox/ that exists is a Sub-Sub folder with the root's rules (fix round 2)");
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -3984,5 +3987,105 @@ test("flat gate: Starbuck reports: the default _starbuck passes, another folder 
 		assert.match(r.reason, /^Sub-Sub does not write there: it would turn the flat folder into a folder layout \((Inbox|zotero)\)\.$/, reportDir);
 	}
 	assert.equal(asked.length, 4, "a Sub-Sub folder name is refused with no question");
+	rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- the write gate in a flat folder: fix round 2
+
+test("flat gate: the marker turns the gate on, whatever folders appear; Sub-Sub's folders follow the root's rules", async () => {
+	const { buildPolicy, judgePath } = await import("../src/paths.ts");
+	const dir = flatVault();
+	const { call, asked } = await flatHook(dir, { confirm: false });
+	// The user's own Research/ folder, then an Inbox/ made later (a Yes'd export, by hand): the disk now names folders.
+	mkdirSync(join(dir, "Research"));
+	writeFileSync(join(dir, "Research", "user-own.md"), "# my research notes\n");
+	writeFileSync(join(dir, "Research", "2026-12-02-digest.md"), "---\ntype: note\nsubsub: digest\ndate: 2026-12-02\n---\n");
+	mkdirSync(join(dir, "Inbox"));
+	const { layoutStyle } = await import("../src/layout.ts");
+	assert.equal(layoutStyle(dir), "title", "naming: folders win, as before");
+	const fresh = buildPolicy(flatOpts(dir)); // as after /new or /reload: decided again from the disk
+	assert.ok(fresh.flat, "the marker keeps the gate on");
+	for (const policy of [fresh, buildPolicy({ ...flatOpts(dir), flat: true })]) {
+		assert.equal((judgePath(join(dir, "smith2021.md"), policy) as { userNote?: true }).userNote, true);
+		assert.equal((judgePath(join(dir, "Templates", "x.md"), policy) as { refuse?: true }).refuse, true);
+		assert.deepEqual(judgePath(join(dir, "Research", "new.md"), policy), { ok: true });
+		assert.deepEqual(judgePath(join(dir, "Research", "deeper", "new.md"), policy), { ok: true }, "inside a Sub-Sub folder, at any depth");
+		assert.deepEqual(judgePath(join(dir, "Research", "2026-12-02-digest.md"), policy), { ok: true }, "Sub-Sub's own note");
+		assert.deepEqual(judgePath(join(dir, "Research", "user-own.md"), policy), { ok: false, userNote: true, why: "it is your own note (Research/user-own.md), not one Sub-Sub wrote" });
+		assert.deepEqual(judgePath(join(dir, "Inbox", "x.md"), policy), { ok: true });
+		assert.equal((judgePath(join(dir, "Research", ".hidden", "x.md"), policy) as { why: string }).why, "it is in a hidden folder or file (.hidden)");
+		assert.equal((judgePath(join(dir, "Literature", "x.md"), policy) as { refuse?: true }).refuse, true, "a Sub-Sub folder that does not exist is not made");
+		assert.equal((judgePath(join(dir, "Attachments", "x.md"), policy) as { refuse?: true }).refuse, true);
+		assert.deepEqual(judgePath(join(dir, "Attachments", "fig.png"), policy), { ok: true });
+	}
+	assert.equal(judgePath(join(dir, "Research", "user-own.md"), fresh).ok, false);
+	// The hook: a write over the user's note in Research/ is refused; a new note there passes.
+	assert.match((await call("write", { path: "Research/user-own.md", content: "x" })).reason, /^user-own\.md is the user's own note\. Do not replace it\./);
+	assert.equal(await call("write", { path: "Research/new.md", content: "# new\n" }), undefined);
+	assert.equal(asked.length, 0);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("flat gate: a folder with a Sub-Sub name in another case is the user's", { skip: FOLD_CASE ? "the file system ignores case, so RESEARCH/ cannot sit next to Research/; the exact name still decides" : false }, async () => {
+	const { judgePath } = await import("../src/paths.ts");
+	const dir = flatVault();
+	mkdirSync(join(dir, "RESEARCH"));
+	assert.equal((judgePath(join(dir, "RESEARCH", "x.md"), await flatPolicy(dir)) as { refuse?: true }).refuse, true);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("flat gate: the home folder with a marker is not gated as flat", async () => {
+	const { buildPolicy } = await import("../src/paths.ts");
+	const { flatGateOn } = await import("../src/layout.ts");
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "subsub-home-")));
+	writeFileSync(join(home, "subsub-agent.md"), "x");
+	const before = process.env.HOME;
+	process.env.HOME = home;
+	try {
+		assert.equal(flatGateOn(home), false);
+		assert.equal(buildPolicy(flatOpts(home)).flat, undefined);
+	} finally {
+		process.env.HOME = before;
+		rmSync(home, { recursive: true, force: true });
+	}
+	const dir = flatVault();
+	assert.equal(flatGateOn(dir), true);
+	rmSync(join(dir, "subsub-agent.md"));
+	assert.equal(flatGateOn(dir), false, "no marker, no flat gate");
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("flat gate: an export folder inside the vault is refused", async () => {
+	const dir = flatVault();
+	const outside = realpathSync(mkdtempSync(join(tmpdir(), "subsub-export-")));
+	const { call, asked } = await flatHook(dir, { confirm: false, extraTools: ["zotero_export_markdown"] });
+	for (const folder of ["Exports", ".", "Templates", join(dir, "Research")]) {
+		const r = await call("zotero_export_markdown", { collection: "C", folder });
+		assert.equal(r?.block, true, folder);
+		assert.equal(r.reason, "Sub-Sub exports to a folder outside the vault.", folder);
+	}
+	assert.equal(asked.length, 0);
+	assert.equal((await call("zotero_export_markdown", { collection: "C", folder: outside }))?.block, true, "outside: today's question, answered No");
+	assert.equal(asked.length, 1);
+	rmSync(dir, { recursive: true, force: true });
+	rmSync(outside, { recursive: true, force: true });
+});
+
+test("notes: the fallback edit matcher gives undefined when an oldText is not there exactly once", async () => {
+	const { applyEdits } = await import("../src/notes.ts");
+	assert.equal(applyEdits("a b c", [{ oldText: "b", newText: "x" }]), "a x c");
+	assert.equal(applyEdits("a b c", [{ oldText: "z", newText: "x" }]), undefined, "not found");
+	assert.equal(applyEdits("a b a", [{ oldText: "a", newText: "x" }]), undefined, "found twice");
+	assert.equal(applyEdits("a b c", [{ oldText: "", newText: "x" }]), undefined, "empty");
+	assert.equal(applyEdits("a b c", [{ oldText: "a", newText: "x" }, { oldText: "q", newText: "y" }]), undefined, "one of two not found");
+	assert.equal(applyEdits("a b c", [{ oldText: "a", newText: "$&c" }]), "$&c b c");
+});
+
+test("flat gate: a Starbuck report in the vault root is asked, and the question says it is the root", async () => {
+	const dir = flatVault();
+	const { call, asked } = await flatHook(dir, { confirm: false });
+	assert.equal((await call("verify_check_manuscript", { path: join(dir, "paper.md"), report_dir: dir }))?.block, true);
+	assert.equal(asked.length, 1);
+	assert.match(asked[0].message, /it is the root of the flat Sub-Sub folder/);
 	rmSync(dir, { recursive: true, force: true });
 });

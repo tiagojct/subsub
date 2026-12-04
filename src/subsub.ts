@@ -51,7 +51,7 @@ import { allowedFile, listNotes, OPENABLE, openFile } from "./files.ts";
 import { itemRef, LibraryView, NotesView, type LibraryItem } from "./screens.ts";
 import { glyphs, paintFromTheme, workingFrames } from "./skin.ts";
 import { dialogTitle, loadWords, toolWord, type Words } from "./words.ts";
-import { dirName, layoutStyle, noteName } from "./layout.ts";
+import { dirName, flatGateOn, noteName } from "./layout.ts";
 import { changePreview, checkFlatNote, subsubKindOf } from "./flat.ts";
 import { systemAddition } from "./prompt.ts";
 import { logUsage } from "./usage.ts";
@@ -729,9 +729,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	/** Model test (subsub-bench): record every change instead of asking, and apply none. */
 	const benchOut = process.env.SUBSUB_BENCH_OUT ? expand(process.env.SUBSUB_BENCH_OUT) : undefined;
 	const record = (data: Record<string, unknown>) => pi.appendEntry(BENCH_ENTRY, data);
-	// The layout is decided once, when Sub-Sub starts: a file that appears in the root later (a root file named
-	// Inbox makes the disk say "folders") must not switch the flat rules of the write gate off.
-	const flatSession = cfg.vault ? layoutStyle(cfg.vault) === "flat" : false;
+	// The flat gate is decided once, when Sub-Sub starts, from the flat marker (flatGateOn): folders that appear
+	// in the root later do not switch it off. A new session decides again by the same rule.
+	const flatSession = cfg.vault ? flatGateOn(cfg.vault) : false;
 	const policyFor = (cwd: string) => buildPolicy({ vault: cfg.vault, cwd, serverDir: cfg.serverDir, starbuckDir: cfg.starbuckDir, packageDir: PACKAGE_DIR, flat: flatSession });
 
 	pi.on("tool_call", async (event, ctx) => {
@@ -809,9 +809,15 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			return { block: true, reason: `Library changes need ${user}'s approval, which needs an interactive session.` };
 		}
 		if (kind === "confirm") {
+			const policy = policyFor(ctx.cwd);
+			// In a flat folder an export of many notes would land among the user's notes: it goes outside the vault.
+			// (The server refuses a folder in an Obsidian vault; a flat folder may have no .obsidian.)
+			if (name === "zotero_export_markdown" && policy.flat && typeof input.folder === "string" && within(normalizeToolPath(input.folder, ctx.cwd), policy.flat.root)) {
+				return { block: true, reason: "Sub-Sub exports to a folder outside the vault." };
+			}
 			// A file the tool writes is judged like any file write: protected files stay protected.
 			if (typeof input.output_path === "string") {
-				const verdict = judgePath(normalizeToolPath(input.output_path, ctx.cwd), policyFor(ctx.cwd));
+				const verdict = judgePath(normalizeToolPath(input.output_path, ctx.cwd), policy);
 				if (!verdict.ok && (verdict.refuse || /protected|hidden/.test(verdict.why))) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
 				// A file of the user's own in a flat folder: the question says that the tool replaces it.
 				if (!verdict.ok && verdict.userNote) {
@@ -1009,7 +1015,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 		if (layoutName) return { block: true, reason: `Sub-Sub does not write there: it would turn the flat folder into a folder layout (${layoutName}).` };
 		let verdict = judgePath(dir, { ...policy, flat: undefined });
 		if (verdict.ok && input.report_dir && policy.flat && within(dir, policy.flat.root)) {
-			verdict = { ok: false, why: "it is a folder in the flat Sub-Sub folder, where Sub-Sub writes only in the root" };
+			verdict = within(policy.flat.root, dir)
+				? { ok: false, why: "it is the root of the flat Sub-Sub folder (the vault), among your own notes" }
+				: { ok: false, why: "it is a folder in the flat Sub-Sub folder, where Sub-Sub writes only in the root" };
 		}
 		if (verdict.ok) return undefined;
 		if (benchOut) {

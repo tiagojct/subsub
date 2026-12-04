@@ -6,12 +6,12 @@
  * so a link inside the vault that points elsewhere is judged by its target.
  */
 
-import { closeSync, existsSync, lstatSync, openSync, readSync, realpathSync, type Stats } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachmentFolder, subsubKindOf } from "./flat.ts";
-import { FLAT_PREFIX, LEGACY_SETTINGS_DIR, layoutStyle, NOTE_DIRS, SETTINGS_DIR, settingsPaths } from "./layout.ts";
+import { FLAT_PREFIX, flatGateOn, LEGACY_SETTINGS_DIR, NOTE_DIRS, SETTINGS_DIR, settingsPaths, SUBSUB_DIRS } from "./layout.ts";
 
 export function normalizeToolPath(raw: string, cwd: string): string {
 	let p = String(raw ?? "").trim();
@@ -70,9 +70,9 @@ export interface PathPolicy {
 }
 
 /**
- * `flat`: the layout decision of the session (made once, when Sub-Sub starts). When it is given it wins over the
- * disk, so a file that appears in the root later (a root file named Inbox makes the disk say "folders") does not
- * switch the flat rules off. Without it the layout is read from the disk.
+ * `flat`: the flat-gate decision of the session (made once, when Sub-Sub starts). When it is given it wins over the
+ * disk. Without it the disk decides with flatGateOn (layout.ts): a flat marker in the folder, and not the home
+ * folder, whatever subfolders it has.
  */
 export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: string; starbuckDir?: string; packageDir: string; flat?: boolean }): PathPolicy {
 	const home = realish(homedir());
@@ -101,7 +101,7 @@ export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: stri
 			...settingsPaths(v),
 		);
 	}
-	const isFlat = opts.vault ? (opts.flat ?? layoutStyle(opts.vault) === "flat") : false;
+	const isFlat = opts.vault ? (opts.flat ?? flatGateOn(opts.vault)) : false;
 	const flat = opts.vault && isFlat ? { root: realish(opts.vault), attachments: realish(attachmentFolder(realish(opts.vault))) } : undefined;
 	return { allowed, protectedPaths, ...(flat ? { flat } : {}) };
 }
@@ -167,11 +167,43 @@ function entry(path: string): Stats | undefined | "unknown" {
 }
 
 /**
- * The rules of a flat folder, for a target in it. The root holds the user's own notes, so the place alone does
- * not protect them: Sub-Sub may create a file in the root and change its own files (a subsub- name, or a front
- * matter with subsub); any other file in the root is the user's. Subfolders are the user's (Templates/ and the
- * rest); the one exception is an image in the attachment folder. A link that leads nowhere is refused: a write
- * would follow it and create the file wherever it points (a link that leads somewhere is already resolved).
+ * The exact name of the Sub-Sub folder (Inbox, literature, ... as the folder holds it) that `first` names in the
+ * root, when that folder exists; else undefined. Where the file system ignores case, "research" finds Research/.
+ * A folder whose own name is not a Sub-Sub name (RESEARCH/) is the user's.
+ */
+function subsubFolderIn(root: string, first: string): string | undefined {
+	let names: string[];
+	try {
+		names = readdirSync(root);
+	} catch {
+		return undefined;
+	}
+	const same = (n: string) => (FOLD_CASE ? n.normalize("NFC").toLowerCase() === first.normalize("NFC").toLowerCase() : n === first);
+	const found = names.find((n) => SUBSUB_DIRS.includes(n) && same(n));
+	if (!found) return undefined;
+	const e = entry(join(root, found));
+	return e !== "unknown" && e?.isDirectory() ? found : undefined;
+}
+
+/**
+ * Sub-Sub's rules for a file: a new file may be written, and so may its own files (a subsub- name, or a front
+ * matter with a subsub kind); any other file is the user's. `shown` names the file in the reason.
+ */
+function judgeOwnership(target: string, shown: string, e: Stats | "unknown"): PathVerdict {
+	if (basename(target).toLowerCase().startsWith(FLAT_PREFIX)) return { ok: true };
+	// Only a regular file is read: opening a named pipe would wait for ever.
+	if (e !== "unknown" && e.isFile() && ownedBySubsub(target)) return { ok: true };
+	return { ok: false, userNote: true, why: `it is your own note (${shown}), not one Sub-Sub wrote` };
+}
+
+/**
+ * The rules of a flat-gated folder (a flat marker in it; see flatGateOn), for a target in it. The root holds the
+ * user's own notes, so the place alone does not protect them: Sub-Sub may create a file in the root and change
+ * its own files; any other file in the root is the user's. A Sub-Sub folder that exists (Inbox/, Research/, ...:
+ * then naming puts Sub-Sub's notes there) has the same rules as the root, at any depth. The attachment folder
+ * takes images. Every other subfolder is the user's (Templates/ and the rest). A new root entry with a Sub-Sub
+ * folder name is refused: it would change the layout. A link that leads nowhere is refused: a write would follow
+ * it and create the file wherever it points (a link that leads somewhere is already resolved).
  */
 function judgeFlat(target: string, flat: { root: string; attachments: string }): PathVerdict {
 	const names = namesBelow(target, flat.root);
@@ -181,23 +213,25 @@ function judgeFlat(target: string, flat: { root: string; attachments: string }):
 		if (e !== "unknown" && e?.isSymbolicLink()) return { ok: false, refuse: true, why: `it goes through a link that leads nowhere (${names[i - 1]})` };
 	}
 	const subfolder: PathVerdict = { ok: false, refuse: true, why: `it is in a subfolder of the vault (${names[0]}); in the flat layout Sub-Sub writes only in the root` };
+	const e = entry(target);
 	if (names.length > 1) {
+		if (subsubFolderIn(flat.root, names[0])) {
+			if (e === undefined) return { ok: true };
+			if (e !== "unknown" && e.isDirectory()) return { ok: false, refuse: true, why: `it is a folder (${names.join("/")}), not a file` };
+			return judgeOwnership(target, names.join("/"), e);
+		}
 		const { root, attachments } = flat;
 		// The attachment folder counts only when it is a folder inside the root (not the root, not a link out of it or above it).
 		const hasAttachmentFolder = within(attachments, root) && !within(root, attachments);
 		const inAttachments = hasAttachmentFolder && within(target, attachments) && !within(attachments, target);
 		return inAttachments && IMAGE_EXTENSIONS.includes(extname(target).toLowerCase()) ? { ok: true } : subfolder;
 	}
-	const e = entry(target);
 	if (e === undefined) {
 		if (isSubsubFolderName(names[0])) return { ok: false, refuse: true, why: `it would turn the flat folder into a folder layout (${names[0]})` };
 		return { ok: true };
 	}
 	if (e !== "unknown" && e.isDirectory()) return subfolder;
-	if (names[0].toLowerCase().startsWith(FLAT_PREFIX)) return { ok: true };
-	// Only a regular file is read: opening a named pipe would wait for ever.
-	if (e !== "unknown" && e.isFile() && ownedBySubsub(target)) return { ok: true };
-	return { ok: false, userNote: true, why: `it is your own note (${names[0]}), not one Sub-Sub wrote` };
+	return judgeOwnership(target, names[0], e);
 }
 
 /**
