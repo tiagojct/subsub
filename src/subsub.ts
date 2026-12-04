@@ -321,7 +321,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 							const file = allowedFile(path, root, cfg.vault, cfg.envFile);
 							return file && statSync(file).size < 2_000_000 ? readFileSync(file, "utf8") : "";
 						},
-						markdown: (text, width) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width),
+						markdown: (text, width) => [...new Markdown(text, 1, 0, getMarkdownTheme()).render(width)],
 						open: (path) => {
 							const file = allowedFile(path, root, cfg.vault, cfg.envFile);
 							if (file && OPENABLE.has(extname(file).toLowerCase())) openFile(file, cfg.vault);

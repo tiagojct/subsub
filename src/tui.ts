@@ -132,7 +132,7 @@ export class TuiApp {
 		return s?.library ?? { zotero: "checking" };
 	}
 
-	private markdown = (text: string, width: number): string[] => new Markdown(text, 0, 0, this.palette.markdownTheme() as never).render(width);
+	private markdown = (text: string, width: number): string[] => [...new Markdown(text, 0, 0, this.palette.markdownTheme() as never).render(width)];
 
 	private layout(): Component {
 		const app = this;
@@ -550,7 +550,7 @@ export class TuiApp {
 					const file = allowedFile(path, root, this.d.vault);
 					return file && statSync(file).size < 2_000_000 ? readFileSync(file, "utf8") : "";
 				},
-				markdown: (text, width) => new Markdown(text, 1, 0, this.palette.markdownTheme() as never).render(width),
+				markdown: (text, width) => [...new Markdown(text, 1, 0, this.palette.markdownTheme() as never).render(width)],
 				open: (path) => {
 					const file = allowedFile(path, root, this.d.vault);
 					if (file && OPENABLE.has(extname(file).toLowerCase())) openFile(file, this.d.vault);
