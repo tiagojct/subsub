@@ -9,6 +9,9 @@
  *   "defaultMode": "researcher"
  * }
  *
+ * "noteTypes" (1.4) maps the kinds of note that Sub-Sub writes in a flat folder to a type of
+ * your own, for example { "synthesis": "idea" } (kinds and default: flat.ts).
+ *
  * Two modes: the Librarian manages the library; the Researcher does that too,
  * and searches and writes notes. "model" (0.10) sets one model for both;
  * "libraryChanges" (0.10) is no longer used.
@@ -25,6 +28,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { DEFAULT_NOTE_TYPES, isNoteKind } from "./flat.ts";
 import { isObsidianVault, settingsFile } from "./layout.ts";
 import { writeFileSafe } from "./write.ts";
 
@@ -88,6 +92,8 @@ export interface SubsubConfig {
 	defaultMode: Mode;
 	/** Extra context files added to the system prompt when pi runs inside the vault. */
 	vaultContext: string[];
+	/** The type of each kind of note in a flat folder (see flat.ts): the default map, changed by "noteTypes". */
+	noteTypes: Record<string, string>;
 	/** Shared rules file (tag system, citekeys, note formats). */
 	sharedRules?: string;
 	/** Seconds to wait for the Python servers to start. */
@@ -173,6 +179,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SubsubConfig {
 	if (user.vaultContext !== undefined && !(Array.isArray(user.vaultContext) && user.vaultContext.every((p: unknown) => typeof p === "string"))) {
 		throw new Error(`Sub-Sub: in ${file}, "vaultContext" must be a list of paths, for example ["~/Notes/.claude/CLAUDE.md"].`);
 	}
+	// "noteTypes" changes the type of a kind of note. A type is one line of text, so that it can be written into a front matter.
+	const noteTypes: Record<string, string> = { ...DEFAULT_NOTE_TYPES };
+	if (user.noteTypes !== undefined) {
+		const given: unknown = user.noteTypes;
+		const entries = given && typeof given === "object" && !Array.isArray(given) ? Object.entries(given) : undefined;
+		if (!entries || !entries.every(([kind, type]) => isNoteKind(kind) && typeof type === "string" && /^[^\r\n]*\S[^\r\n]*$/.test(type))) {
+			throw new Error(`Sub-Sub: in ${file}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}.`);
+		}
+		for (const [kind, type] of entries) noteTypes[kind] = String(type).trim();
+	}
 	const explicitEnv = user.envFile ?? env.ZOTERO_MCP_ENV;
 	const envFile = explicitEnv
 		? expand(explicitEnv, home)
@@ -211,6 +227,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SubsubConfig {
 			user.vaultContext ??
 			(vault ? [join(vault, ".claude", "CLAUDE.md"), ...(isObsidianVault(dirname(vault)) ? [join(dirname(vault), ".claude", "CLAUDE.md")] : [])] : [])
 		).map((p: string) => expand(p, home)),
+		noteTypes,
 		sharedRules: user.sharedRules
 			? expand(user.sharedRules, home)
 			: vault

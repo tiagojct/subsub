@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { Bridge, BridgeTool, CallResult } from "../src/bridge.ts";
 import { agentDirFor, chooseCwd, ensureSettings, isSelfUpdate, reviewCommand, shareAuth, withoutMcp } from "../src/cli.ts";
 import { findUv, loadConfig as loadCfg, refreshedArgs, SERVER_VERSION } from "../src/config.ts";
+import { DEFAULT_NOTE_TYPES } from "../src/flat.ts";
 import { fill, languageRule } from "../src/prompt.ts";
 import { duplicateServerTool, unavailableReason } from "../src/roles.ts";
 import { runInit, upsertEnv } from "../src/init.ts";
@@ -96,7 +97,7 @@ function fakeCtx(opts: { hasUI?: boolean; confirm?: boolean; cwd?: string; branc
 const CFG: SubsubConfig = {
 	configFile: "/nonexistent/subsub.json", language: "English",
 	serverDir: "/x", vault: "/vault", models: { librarian: "opencode-go/glm-5.3-flash", researcher: "opencode-go/mimo-v2.6-pro" },
-	defaultMode: "researcher", vaultContext: [], startTimeout: 5,
+	defaultMode: "researcher", vaultContext: [], noteTypes: { ...DEFAULT_NOTE_TYPES }, startTimeout: 5,
 };
 
 async function setup(confirm = true, hasUI = true) {
@@ -3271,4 +3272,217 @@ test("tui: a dialog of a pi that stopped closes; /import-queue goes to pi; a pro
 	await tick();
 	assert.match(screen(), /404 model not found: old-model/);
 	await app.stop();
+});
+
+// ---------------------------------------------------------------- flat layout: note kinds and the front matter check
+
+const FLAT_DEFAULT = {
+	"literature-note": "source", "reading-note": "source", synthesis: "note", review: "note", "reading-list": "note",
+	comparison: "note", digest: "note", "extraction-sheet": "note", "ai-statement": "note", gaps: "note",
+};
+
+test("flat: the note kinds and the default noteTypes", async () => {
+	const { DEFAULT_NOTE_TYPES, NOTE_KINDS, WORK_KINDS } = await import("../src/flat.ts");
+	assert.deepEqual([...NOTE_KINDS], Object.keys(FLAT_DEFAULT));
+	assert.deepEqual(DEFAULT_NOTE_TYPES, FLAT_DEFAULT);
+	assert.deepEqual([...WORK_KINDS], ["settings", "tag-review", "import-queue", "alerts", "copy-request", "feedback", "topic-proposal", "tag-mapping", "plan", "screening", "model-test"]);
+});
+
+test("flat: typeFor and flatProps", async () => {
+	const { DEFAULT_NOTE_TYPES, flatProps, typeFor } = await import("../src/flat.ts");
+	assert.equal(typeFor("literature-note", DEFAULT_NOTE_TYPES), "source");
+	assert.equal(typeFor("reading-note", DEFAULT_NOTE_TYPES), "source");
+	assert.equal(typeFor("synthesis", DEFAULT_NOTE_TYPES), "note");
+	const mine = { ...DEFAULT_NOTE_TYPES, synthesis: "idea" };
+	assert.equal(typeFor("synthesis", mine), "idea");
+	assert.equal(typeFor("review", mine), "note");
+	for (const k of ["settings", "tag-review", "import-queue", "alerts", "copy-request", "feedback", "topic-proposal", "tag-mapping", "plan", "screening", "model-test"]) {
+		assert.equal(typeFor(k, { ...mine, [k]: "x" }), "note", `a working file (${k}) is always a note`);
+	}
+	assert.equal(typeFor("tag-review", DEFAULT_NOTE_TYPES), "note");
+	assert.equal(typeFor("synthesis", {}), "note", "a kind that the map lacks takes the default");
+	assert.equal(typeFor("literature-note", {}), "source");
+	assert.equal(typeFor("constructor", DEFAULT_NOTE_TYPES), "note", "a name from Object.prototype is not a kind");
+	assert.equal(flatProps("literature-note", "2026-12-04", DEFAULT_NOTE_TYPES), "type: source\nsubsub: literature-note\ndate: 2026-12-04\n");
+	assert.equal(flatProps("synthesis", "2026-12-04", mine), "type: idea\nsubsub: synthesis\ndate: 2026-12-04\n");
+	assert.equal(flatProps("tag-review", "2026-12-04", mine), "type: note\nsubsub: tag-review\ndate: 2026-12-04\n");
+});
+
+test("flat: withFlatProps adds the properties to the front matter, or a front matter block", async () => {
+	const { withFlatProps } = await import("../src/flat.ts");
+	const props = "type: note\nsubsub: synthesis\ndate: 2026-12-04\n";
+	assert.equal(
+		withFlatProps("---\ncreated: 2026-12-04\ntags: [a]\n---\n# Title\n\nBody\n", props),
+		"---\ncreated: 2026-12-04\ntags: [a]\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n# Title\n\nBody\n",
+	);
+	assert.equal(withFlatProps("# Title\n\nBody\n", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n# Title\n\nBody\n");
+	assert.equal(withFlatProps("", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\n");
+	// a front matter block at the end of the text, with no line break after the closing ---
+	assert.equal(withFlatProps("---\ncitekey: a\n---", props), "---\ncitekey: a\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---");
+	// a horizontal rule in the body is not the front matter
+	assert.equal(withFlatProps("Intro\n\n---\n\nText\n", props), "---\ntype: note\nsubsub: synthesis\ndate: 2026-12-04\n---\nIntro\n\n---\n\nText\n");
+	// CRLF text keeps its line breaks
+	assert.equal(
+		withFlatProps("---\r\ncitekey: a\r\n---\r\nBody\r\n", props),
+		"---\r\ncitekey: a\r\ntype: note\r\nsubsub: synthesis\r\ndate: 2026-12-04\r\n---\r\nBody\r\n",
+	);
+	// the result passes the check
+	const { checkFlatNote } = await import("../src/flat.ts");
+	assert.equal(checkFlatNote(withFlatProps("# T\n", props), FLAT_DEFAULT), undefined);
+});
+
+test("flat: checkFlatNote gives the first reason in order, each with the value to use", async () => {
+	const { checkFlatNote } = await import("../src/flat.ts");
+	const end = / Add it and write the note again\.$/;
+	const note = (lines: string[]) => `---\n${lines.join("\n")}\n---\n# Body\n`;
+	const source = ["type: source", "subsub: literature-note", "date: 2026-12-04", "citekey: smith2021", "year: 2021", "url: https://doi.org/10.1/x"];
+	// 1 front matter
+	let r = checkFlatNote("# Body\n", FLAT_DEFAULT);
+	assert.match(r!, /no front matter/);
+	assert.match(r!, /type/);
+	assert.match(r!, /subsub/);
+	assert.match(r!, /date/);
+	assert.match(r!, end);
+	assert.match(checkFlatNote("", FLAT_DEFAULT)!, /no front matter/);
+	assert.match(checkFlatNote("Intro\n\n---\n\nText\n", FLAT_DEFAULT)!, /no front matter/, "a rule in the body is not a front matter");
+	// 2 subsub: missing, unknown
+	r = checkFlatNote(note(["type: note", "date: 2026-12-04"]), FLAT_DEFAULT);
+	assert.match(r!, /"subsub"/);
+	assert.match(r!, /literature-note, reading-note, synthesis, review, reading-list, comparison, digest, extraction-sheet, ai-statement, gaps/);
+	assert.match(r!, end);
+	r = checkFlatNote(note(["type: note", "subsub: essay", "date: 2026-12-04"]), FLAT_DEFAULT);
+	assert.match(r!, /"subsub: essay" is not a note kind/);
+	assert.match(r!, end);
+	assert.equal(checkFlatNote(note(["type: note", "subsub: tag-review", "date: 2026-12-04"]), FLAT_DEFAULT), undefined, "a working kind is allowed");
+	// rule order: subsub before type
+	assert.match(checkFlatNote(note(["type: wrong", "date: x"]), FLAT_DEFAULT)!, /"subsub"/);
+	// 3 type: missing and wrong, from the user's map
+	r = checkFlatNote(note(["subsub: synthesis", "date: 2026-12-04"]), FLAT_DEFAULT);
+	assert.match(r!, /"type: note"/);
+	assert.match(r!, /synthesis/);
+	assert.match(r!, end);
+	r = checkFlatNote(note(["type: source", "subsub: synthesis", "date: 2026-12-04"]), FLAT_DEFAULT);
+	assert.match(r!, /has "type: source"/);
+	assert.match(r!, /needs "type: note"/);
+	assert.match(r!, end);
+	r = checkFlatNote(note(["type: note", "subsub: synthesis", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "idea" });
+	assert.match(r!, /needs "type: idea"/);
+	assert.equal(checkFlatNote(note(["type: idea", "subsub: synthesis", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "idea" }), undefined);
+	r = checkFlatNote(note(["type: source", "subsub: tag-review", "date: 2026-12-04"]), { ...FLAT_DEFAULT, "tag-review": "source" });
+	assert.match(r!, /needs "type: note"/, "a working file is always a note");
+	// type and subsub with quotes, as a user or a model writes them
+	assert.equal(checkFlatNote(note(['type: "note"', "subsub: 'synthesis'", "date: 2026-12-04"]), FLAT_DEFAULT), undefined);
+	// 4 date: missing, not YYYY-MM-DD
+	r = checkFlatNote(note(["type: note", "subsub: synthesis"]), FLAT_DEFAULT);
+	assert.match(r!, /"date: YYYY-MM-DD"/);
+	assert.match(r!, end);
+	for (const bad of ["04/12/2026", "2026-12-4", "2026-12-04T10:00", "today"]) {
+		r = checkFlatNote(note(["type: note", "subsub: synthesis", `date: ${bad}`]), FLAT_DEFAULT);
+		assert.match(r!, new RegExp(`has "date: ${bad.replace(/[/]/g, "\\/")}"`), bad);
+		assert.match(r!, /YYYY-MM-DD/);
+		assert.match(r!, end);
+	}
+	assert.equal(checkFlatNote(note(["type: note", "subsub: synthesis", "date: 2026-12-04 "]), FLAT_DEFAULT), undefined, "field() trims trailing blanks");
+	// 5 a source note needs citekey, year and url
+	assert.equal(checkFlatNote(note(source), FLAT_DEFAULT), undefined, "a valid literature note");
+	assert.equal(checkFlatNote(note(source.map((l) => l.replace("literature-note", "reading-note"))), FLAT_DEFAULT), undefined, "a valid reading note");
+	for (const kind of ["literature-note", "reading-note"]) {
+		for (const drop of ["citekey", "year", "url"]) {
+			r = checkFlatNote(note(source.filter((l) => !l.startsWith(`${drop}:`)).map((l) => l.replace("literature-note", kind))), FLAT_DEFAULT);
+			assert.match(r!, new RegExp(`Missing: ${drop}\\.`), `${kind} without ${drop}`);
+			assert.match(r!, /citekey, year and url/);
+			assert.match(r!, /DOI link/);
+			assert.match(r!, end);
+		}
+	}
+	r = checkFlatNote(note(source.filter((l) => !/^(year|url):/.test(l))), FLAT_DEFAULT);
+	assert.match(r!, /Missing: year, url\./);
+	r = checkFlatNote(note([...source.filter((l) => !l.startsWith("url:")), "url:"]), FLAT_DEFAULT);
+	assert.match(r!, /Missing: url\./, "an empty value is missing");
+	// a synthesis does not need them; a user who maps a kind to source gets no extra rule
+	assert.equal(checkFlatNote(note(["type: note", "subsub: synthesis", "date: 2026-12-04"]), FLAT_DEFAULT), undefined, "a valid synthesis");
+	assert.equal(checkFlatNote(note(["type: source", "subsub: synthesis", "date: 2026-12-04"]), { ...FLAT_DEFAULT, synthesis: "source" }), undefined);
+	// the type of a literature note comes from the map
+	assert.equal(checkFlatNote(note(source.map((l) => l.replace("type: source", "type: paper"))), { ...FLAT_DEFAULT, "literature-note": "paper" }), undefined);
+	assert.match(checkFlatNote(note(source.map((l) => l.replace("type: source", "type: note"))), FLAT_DEFAULT)!, /needs "type: source"/);
+});
+
+test("flat: attachmentFolder follows the rules of the server's attachment_dir", async () => {
+	const { attachmentFolder } = await import("../src/flat.ts");
+	const cases: Array<[unknown, string, string]> = [
+		[undefined, "", "no app.json"],
+		["bad json", "", "unreadable"],
+		[{}, "", "no attachmentFolderPath"],
+		[{ attachmentFolderPath: "" }, "", "empty"],
+		[{ attachmentFolderPath: "/" }, "", "/"],
+		[{ attachmentFolderPath: "./" }, "", "./"],
+		[{ attachmentFolderPath: "./assets" }, "assets", "next to the note, and the notes are in the root"],
+		[{ attachmentFolderPath: "Attachments" }, "Attachments", "a path from the root"],
+		[{ attachmentFolderPath: "/Files/img/" }, "Files/img", "slashes at the ends are stripped"],
+		[{ attachmentFolderPath: "../outside" }, "", "outside the vault"],
+		[{ attachmentFolderPath: "a/../../outside" }, "", "outside the vault, after a folder"],
+		[{ attachmentFolderPath: "a/.." }, "", "the root itself"],
+		[{ attachmentFolderPath: "." }, "", "the root itself, as a dot"],
+		[{ attachmentFolderPath: "./.." }, "", "outside after ./"],
+		[{ attachmentFolderPath: "a/../b" }, "b", "inside after a .."],
+		[{ attachmentFolderPath: 3 }, "", "not a string"],
+		[{ attachmentFolderPath: null }, "", "null"],
+		[{ attachmentFolderPath: ["a"] }, "", "a list"],
+		[[1, 2], "", "app.json holds a list"],
+		[null, "", "app.json holds null"],
+	];
+	for (const [value, expected, why] of cases) {
+		const v = mkdtempSync(join(tmpdir(), "subsub-attach-"));
+		if (value !== undefined) {
+			mkdirSync(join(v, ".obsidian"));
+			writeFileSync(join(v, ".obsidian", "app.json"), typeof value === "string" ? value : JSON.stringify(value));
+		}
+		assert.equal(attachmentFolder(v), expected ? join(v, expected) : v, why);
+		rmSync(v, { recursive: true, force: true });
+	}
+	// only the vault's own .obsidian/app.json counts, not a parent folder's
+	const parent = mkdtempSync(join(tmpdir(), "subsub-attach-"));
+	mkdirSync(join(parent, ".obsidian"));
+	writeFileSync(join(parent, ".obsidian", "app.json"), JSON.stringify({ attachmentFolderPath: "elsewhere" }));
+	mkdirSync(join(parent, "Sub-Sub"));
+	assert.equal(attachmentFolder(join(parent, "Sub-Sub")), join(parent, "Sub-Sub"));
+	assert.equal(attachmentFolder(join(parent, "missing")), join(parent, "missing"), "a folder that does not exist");
+	rmSync(parent, { recursive: true, force: true });
+});
+
+test("config: noteTypes merges into the default map, and a wrong value names the setting", async () => {
+	const { DEFAULT_NOTE_TYPES } = await import("../src/flat.ts");
+	const dir = mkdtempSync(join(tmpdir(), "subsub-"));
+	const file = join(dir, "c.json");
+	const load = (data: unknown) => {
+		writeFileSync(file, JSON.stringify(data));
+		return loadConfig({ HOME: dir, SUBSUB_CONFIG: file, ZOTERO_MCP_ENV: join(dir, "none") } as any);
+	};
+	const message = (data: unknown) => {
+		try {
+			load(data);
+		} catch (err) {
+			return (err as Error).message;
+		}
+		return undefined;
+	};
+	assert.deepEqual(load({}).noteTypes, FLAT_DEFAULT, "no setting: the default map");
+	assert.deepEqual(load({}).noteTypes, DEFAULT_NOTE_TYPES);
+	assert.deepEqual(load({ noteTypes: {} }).noteTypes, FLAT_DEFAULT);
+	assert.deepEqual(load({ noteTypes: { synthesis: "idea", "literature-note": "paper" } }).noteTypes, { ...FLAT_DEFAULT, synthesis: "idea", "literature-note": "paper" });
+	assert.equal(load({ noteTypes: { synthesis: " idea " } }).noteTypes.synthesis, "idea", "the value is trimmed");
+	load({ noteTypes: { synthesis: "idea" } });
+	assert.equal(DEFAULT_NOTE_TYPES.synthesis, "note", "the default map is not changed by a user's map");
+	const expected = (f: string) => `Sub-Sub: in ${f}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}.`;
+	assert.equal(message({ noteTypes: { notes: "x" } }), expected(file), "a key that is not a note kind");
+	assert.equal(message({ noteTypes: "x" }), expected(file), "not an object");
+	assert.equal(message({ noteTypes: ["synthesis"] }), expected(file));
+	assert.equal(message({ noteTypes: null }), expected(file));
+	assert.equal(message({ noteTypes: { synthesis: 3 } }), expected(file), "a value that is not a string");
+	assert.equal(message({ noteTypes: { synthesis: "" } }), expected(file), "a blank type would never pass the check");
+	assert.equal(message({ noteTypes: { synthesis: "a\nb" } }), expected(file), "one line only");
+	assert.equal(message({ noteTypes: { tag_review: "note" } }), expected(file));
+	assert.equal(message({ noteTypes: { "tag-review": "note" } }), expected(file), "a working kind is always a note and is not mapped");
+	assert.equal(message({ noteTypes: JSON.parse('{"__proto__": "x"}') }), expected(file));
+	rmSync(dir, { recursive: true, force: true });
 });
