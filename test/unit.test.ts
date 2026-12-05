@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, utimesSync, writeFileSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { test } from "node:test";
 
 import type { Bridge, BridgeTool, CallResult } from "../src/bridge.ts";
@@ -3277,7 +3277,9 @@ test("layout flat: the home folder is never flat", async () => {
 	const link = join(root, "home-link");
 	symlinkSync(home, link);
 	const saved = process.env.HOME;
+	const savedProfile = process.env.USERPROFILE;
 	process.env.HOME = home;
+	process.env.USERPROFILE = home; // os.homedir() reads USERPROFILE on Windows
 	try {
 		assert.equal(layoutStyle(home), "title");
 		assert.ok(hasFlatMarker(home), "the marker is there; layoutStyle rules out home");
@@ -3286,6 +3288,8 @@ test("layout flat: the home folder is never flat", async () => {
 	} finally {
 		if (saved === undefined) delete process.env.HOME;
 		else process.env.HOME = saved;
+		if (savedProfile === undefined) delete process.env.USERPROFILE;
+		else process.env.USERPROFILE = savedProfile;
 	}
 	assert.equal(layoutStyle(home), "flat", "without the HOME override the folder is an ordinary flat folder");
 });
@@ -3361,7 +3365,7 @@ test("layout flat: planMoves into a flat folder renames the settings and the Inb
 	writeFileSync(join(old, "Inbox", "Copy request 10.1000-xyz.md"), "c");
 	writeFileSync(join(old, "Inbox", "My own note.md"), "m");
 	const v = join(root, "flat");
-	const targets = (moves: Array<{ from: string; to: string }>) => Object.fromEntries(moves.map((m) => [m.from.slice(old.length + 1), m.to.slice(v.length + 1)]));
+	const targets = (moves: Array<{ from: string; to: string }>) => Object.fromEntries(moves.map((m) => [m.from.slice(old.length + 1).split(sep).join("/"), m.to.slice(v.length + 1)]));
 	const expected = {
 		"Systems/Zotero tags.md": "subsub-tags.md",
 		"Zotero/Zotero agent.md": "subsub-agent.md",
@@ -4237,12 +4241,16 @@ test("flat gate: the home folder with a marker is not gated as flat", async () =
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "subsub-home-")));
 	writeFileSync(join(home, "subsub-agent.md"), "x");
 	const before = process.env.HOME;
+	const beforeProfile = process.env.USERPROFILE;
 	process.env.HOME = home;
+	process.env.USERPROFILE = home; // os.homedir() reads USERPROFILE on Windows
 	try {
 		assert.equal(flatGateOn(home), false);
 		assert.equal(buildPolicy(flatOpts(home)).flat, undefined);
 	} finally {
 		process.env.HOME = before;
+		if (beforeProfile === undefined) delete process.env.USERPROFILE;
+		else process.env.USERPROFILE = beforeProfile;
 		rmSync(home, { recursive: true, force: true });
 	}
 	const dir = flatVault();
@@ -4571,12 +4579,13 @@ test("init --layout flat on a vault root: the root is the folder, settings files
 	assert.deepEqual(readdirSync(vault).sort(), [".obsidian", "subsub-agent.md", "subsub-tags.md"], "no Inbox/, no Sub-Sub/, no alerts file yet");
 	assert.deepEqual(r.created.sort(), [join(vault, "subsub-agent.md"), join(vault, "subsub-tags.md")]);
 	for (const f of ["subsub-agent.md", "subsub-tags.md"]) {
-		const text = readFileSync(join(vault, f), "utf8");
+		// A Windows checkout can give the templates CRLF; withFlatProps keeps the line breaks of the text.
+		const text = readFileSync(join(vault, f), "utf8").replace(/\r\n/g, "\n");
 		assert.match(text, /^---\n(?:[\s\S]*?\n)?type: note\nsubsub: settings\ndate: \d{4}-\d{2}-\d{2}\n---\n/, f);
 		const date = /\ndate: (\d{4}-\d{2}-\d{2})\n/.exec(text)![1];
 		assert.ok(date === before || date === after, `${f} is dated with the local day`);
 	}
-	const tags = readFileSync(join(vault, "subsub-tags.md"), "utf8");
+	const tags = readFileSync(join(vault, "subsub-tags.md"), "utf8").replace(/\r\n/g, "\n");
 	assert.match(tags, /^---\nrequired_facets: topic, status\n/, "the template's own front matter stays");
 	assert.match(tags, /method\/statistical-modelling/);
 	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /Shared rules for Sub-Sub/);
