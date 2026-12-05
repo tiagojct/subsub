@@ -44,7 +44,7 @@ Pastas na sua pasta do Sub-Sub. As três organizações funcionam e mantêm-se t
 
 - Com maiúsculas: `Sub-Sub/`, `Inbox/`, `Zotero tags.md`, `Zotero agent.md`, `Literature alerts.md`.
 - Em minúsculas: `sub-sub/`, `inbox/`, `zotero-tags.md`, `zotero-agent.md`, `literature-alerts.md`.
-- Plana, a partir da 1.4.0: o Sub-Sub não cria subpastas (o cofre pode ter as suas, como `Templates/`). Na raiz: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, ficheiros de trabalho com nomes que começam por `subsub-` e notas com nomes simples (a citekey, ou `YYYY-MM-DD-slug`). Cada nota nova tem as propriedades `type`, `subsub` e `date`.
+- Plana, a partir da 1.4.0: o Sub-Sub não cria subpastas (o cofre pode ter as suas, como `Templates/`), com duas exceções: a pasta de anexos do cofre, que o Sub-Sub cria para as figuras quando não existe, e a pasta `_starbuck` de um relatório do Starbuck, ao lado do manuscrito. Na raiz: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, ficheiros de trabalho com nomes que começam por `subsub-` e notas com nomes simples (a citekey, ou `YYYY-MM-DD-slug`). Cada nota nova tem as propriedades `type`, `subsub` e `date`.
 
 Ferramentas:
 
