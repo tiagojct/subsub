@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Bridge, type ServerSpec } from "./bridge.ts";
+import { Bridge, type CallResult, type ServerSpec } from "./bridge.ts";
 import {
 	expand,
 	findUv,
@@ -66,6 +66,32 @@ export interface SubsubDeps {
 	specs?: ServerSpec[];
 	/** The subsub doctor lines for /feedback (tests give their own). */
 	doctor?: () => string;
+	/** How long the gate waits for a dry run that became a server job, and the pause between get_job calls (tests give short ones). */
+	jobWait?: { limitMs: number; pauseMs: number };
+}
+
+/** The gate waits this long for a dry run that the server turned into a job (after its own 45 s), asking get_job every JOB_PAUSE_MS. */
+const JOB_LIMIT_MS = 10 * 60_000;
+const JOB_PAUSE_MS = 3_000;
+
+/** The job_id of a server answer that says the call goes on as a job (server 0.9 and later): {status: "running", job_id}. */
+function runningJob(data: unknown): string | undefined {
+	const d = data as { status?: unknown; job_id?: unknown } | null | undefined;
+	return d && typeof d === "object" && d.status === "running" && typeof d.job_id === "string" ? d.job_id : undefined;
+}
+
+/** A pause that ends early when the signal aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) return resolve();
+		const end = () => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", end);
+			resolve();
+		};
+		const timer = setTimeout(end, ms);
+		signal?.addEventListener("abort", end, { once: true });
+	});
 }
 
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -288,6 +314,53 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			return value === undefined ? false : some(keptIds(value, offered));
 		}
 		return (await withAbort(ctx.ui.confirm(title, body, { signal: ctx.signal }), ctx.signal, false)) === true;
+	}
+
+	/**
+	 * A dry run that the server turned into a job (status "running" with a job_id) has no preview yet: wait for the job
+	 * with get_job and give its result, so that the user approves the change itself, not the job. A failed job, a wait
+	 * that runs out or the user's Cancel gives a reason for the model instead: then nobody is asked and nothing runs.
+	 */
+	async function finishedPreview(name: string, res: CallResult, ctx: ExtensionContext): Promise<{ res: CallResult } | { reason: string }> {
+		const jobId = runningJob(res.data);
+		if (!jobId) return { res };
+		const { limitMs, pauseMs } = deps.jobWait ?? { limitMs: JOB_LIMIT_MS, pauseMs: JOB_PAUSE_MS };
+		const getJob = `${name.split("_")[0]}_get_job`;
+		const short = name.replace(/^(zotero|scholar)_/, "");
+		const minutes = Math.max(1, Math.round(limitMs / 60_000));
+		const nothing = `Nothing was applied and ${user} was not asked.`;
+		const stopped = { reason: `${user} stopped the wait for the preview of ${name} (server job ${jobId}). ${nothing} Ask ${user} what to do.` };
+		ctx.ui.notify(
+			L(
+				`Sub-Sub: the server is still computing the preview of ${short}. Waiting for it, up to ${minutes} min (Esc stops the wait).`,
+				`Sub-Sub: o servidor ainda está a calcular a pré-visualização de ${short}. A aguardar, até ${minutes} min (Esc para deixar de aguardar).`,
+			),
+			"info",
+		);
+		const end = Date.now() + limitMs;
+		for (;;) {
+			await pause(Math.min(pauseMs, Math.max(0, end - Date.now())), ctx.signal);
+			if (ctx.signal?.aborted) return stopped;
+			let job: CallResult;
+			try {
+				job = await current().call(getJob, { job_id: jobId }, ctx.signal);
+			} catch (err) {
+				if (ctx.signal?.aborted) return stopped;
+				return { reason: `The preview of ${name} ran as a server job (${jobId}), and ${getJob} failed: ${(err as Error).message}. ${nothing}` };
+			}
+			if (ctx.signal?.aborted) return stopped;
+			if (job.isError) return { reason: `The preview of ${name} ran as a server job (${jobId}), and ${getJob} failed: ${job.text}. ${nothing}` };
+			const d = (job.data ?? {}) as { status?: unknown; result?: unknown; error?: unknown };
+			if (d.status === "done") return { res: { isError: false, text: JSON.stringify(d.result ?? null), data: d.result } };
+			if (d.status !== "running") {
+				return { reason: `The preview of ${name} ran as a server job (${jobId}) and failed: ${String(d.error ?? job.text)}. ${nothing} Tell ${user} why in plain words.` };
+			}
+			if (Date.now() >= end) {
+				return {
+					reason: `The preview of ${name} still runs in the server after ${minutes} min (job ${jobId}). ${nothing} Tell ${user}; later, call ${getJob} with job_id ${jobId} to see the preview, and call ${name} again only when ${user} wants the change.`,
+				};
+			}
+		}
 	}
 
 	/** A note for the model on the result of a call from which the user left items out, by tool call. */
@@ -841,6 +914,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			return { block: true, reason: `Preview failed: ${(err as Error).message}` };
 		}
 		if (preview.isError) return { block: true, reason: preview.text };
+		const first = await finishedPreview(name, preview, ctx);
+		if ("reason" in first) return { block: true, reason: first.reason };
+		preview = first.res;
 		if (isEmptyPreview(preview.data)) {
 			return {
 				block: true,
@@ -890,6 +966,12 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 				leftOutNotes.delete(event.toolCallId);
 				return { block: true, reason: again.text };
 			}
+			const finished = await finishedPreview(name, again, ctx);
+			if ("reason" in finished) {
+				leftOutNotes.delete(event.toolCallId);
+				return { block: true, reason: finished.reason };
+			}
+			again = finished.res;
 			if (isEmptyPreview(again.data)) {
 				leftOutNotes.delete(event.toolCallId);
 				return {

@@ -619,6 +619,88 @@ test("declined, no UI and failed previews block", async () => {
 	assert.equal(bad.asked.length, 0);
 });
 
+// A long dry run (server 0.9 and later, jobs.py) comes back as {status: "running", job_id}; get_job gives the result later.
+async function jobSetup(getJob: (n: number) => CallResult, jobWait = { limitMs: 5_000, pauseMs: 1 }, signal?: AbortSignal) {
+	const fp = fakePi();
+	const bridge = new FakeBridge();
+	await createSubsub(fp.pi as any, { config: CFG, bridge: bridge as unknown as Bridge, jobWait });
+	const base = fakeCtx({ confirm: true });
+	const ctx = { ...base.ctx, signal };
+	for (const h of fp.handlers.session_start) await h({ reason: "startup" }, ctx);
+	let polls = 0;
+	bridge.call = async (name, args) => {
+		bridge.calls.push({ name, args });
+		if (name === "zotero_get_job") return getJob(++polls);
+		const data = { status: "running", job_id: "job-1a2b", tool: "tag_items", message: "Still working after 45 s." };
+		return { isError: false, text: JSON.stringify(data), data };
+	};
+	const run = () => fp.handlers.tool_call[0]({ toolName: "zotero_tag_items", toolCallId: "t-job", input: { changes: [{ key: "K1", add: ["topic/feno"] }], dry_run: false } }, ctx);
+	return { fp, bridge, ctx, asked: base.asked, notes: base.notes, run, polls: () => polls };
+}
+const running = (): CallResult => ({ isError: false, text: "{}", data: { job_id: "job-1a2b", tool: "tag_items", started: "2026-12-05T10:00:00+00:00", status: "running", seconds: 50 } });
+const done = (): CallResult => ({ isError: false, text: "{}", data: { job_id: "job-1a2b", tool: "tag_items", started: "2026-12-05T10:00:00+00:00", status: "done", result: { dry_run: true, would_change: 1, changes: [{ key: "K1", item: "Jacinto 2026: FeNO", added: ["topic/feno"], removed: [] }] } } });
+
+test("a dry run that returns a job: Sub-Sub waits for get_job and asks with the finished preview", async () => {
+	const { asked, notes, bridge, run } = await jobSetup((n) => (n === 2 ? running() : done()));
+	const r = await run();
+	assert.equal(r, undefined, "approved and applied");
+	assert.equal(asked.length, 1);
+	assert.match(asked[0].message, /1 item\(s\) would change[\s\S]*Jacinto 2026: FeNO: \+ topic\/feno/);
+	assert.doesNotMatch(asked[0].message, /job_id|job-1a2b/, "the preview is the result, not the job");
+	assert.ok(notes.some((m) => /waiting/i.test(m) && /tag_items/.test(m)), `the user sees the wait: ${notes.join(" | ")}`);
+	const jobCalls = bridge.calls.filter((c) => c.name === "zotero_get_job");
+	assert.ok(jobCalls.length >= 2 && jobCalls.every((c) => c.args.job_id === "job-1a2b"));
+	assert.equal(bridge.calls.filter((c) => c.name === "zotero_tag_items").every((c) => c.args.dry_run === true), true, "only dry runs in the gate");
+});
+
+test("a dry-run job that fails: no question, no real call, and the model gets the reason and the job_id", async () => {
+	const { asked, bridge, run } = await jobSetup(() => ({ isError: false, text: "{}", data: { job_id: "job-1a2b", tool: "tag_items", started: "x", status: "failed", error: "ExternalError: Crossref did not answer" } }));
+	const r = await run();
+	assert.equal(r.block, true);
+	assert.match(r.reason, /Crossref did not answer/);
+	assert.match(r.reason, /job-1a2b/);
+	assert.equal(asked.length, 0);
+	assert.ok(bridge.calls.every((c) => c.name === "zotero_get_job" || c.args.dry_run === true));
+	// get_job itself fails (an old server, or a forgotten job): the same.
+	const gone = await jobSetup(() => ({ isError: true, text: "No job job-1a2b. Jobs are kept for one hour after they end" }));
+	const g = await gone.run();
+	assert.equal(g.block, true);
+	assert.match(g.reason, /No job job-1a2b/);
+	assert.equal(gone.asked.length, 0);
+});
+
+test("a dry-run job that outlasts the wait: no question, and the model can call get_job later", async () => {
+	const { asked, bridge, run, polls } = await jobSetup(running, { limitMs: 40, pauseMs: 5 });
+	const r = await run();
+	assert.equal(r.block, true);
+	assert.match(r.reason, /job-1a2b/);
+	assert.match(r.reason, /zotero_get_job/);
+	assert.equal(asked.length, 0);
+	assert.ok(polls() >= 1);
+	assert.ok(bridge.calls.every((c) => c.name === "zotero_get_job" || c.args.dry_run === true), "nothing ran for real");
+});
+
+test("Cancel stops the wait for a dry-run job", async () => {
+	const ac = new AbortController();
+	const { asked, run } = await jobSetup(running, { limitMs: 60_000, pauseMs: 1_000 }, ac.signal);
+	setTimeout(() => ac.abort(), 20);
+	const t0 = Date.now();
+	const r = await run();
+	assert.ok(Date.now() - t0 < 900, "the wait stopped at once");
+	assert.equal(r.block, true);
+	assert.match(r.reason, /stopped|cancel/i);
+	assert.match(r.reason, /job-1a2b/);
+	assert.equal(asked.length, 0);
+});
+
+test("a real call that returns a job reaches the model as it is", async () => {
+	const { fp, bridge } = await jobSetup(done);
+	const tool = fp.tools.find((t) => t.name === "zotero_tag_items")!;
+	const res = await tool.execute("t-real", { changes: [{ key: "K1", add: ["topic/feno"] }], dry_run: false }, undefined);
+	assert.match(JSON.stringify(res.content), /running/);
+	assert.equal(bridge.calls.filter((c) => c.name === "zotero_get_job").length, 0, "the model calls get_job itself");
+});
+
 test("dry runs and reads pass without asking", async () => {
 	const { fp, ctx, asked } = await setup(true);
 	await fp.commands.librarian.handler("", ctx);
