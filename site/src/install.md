@@ -102,7 +102,7 @@ If you already use [pi](https://pi.dev), you can also add Sub-Sub to pi: `pi ins
 
 - A settings file: `~/.config/subsub/config.json`.
 - The Zotero server settings: `~/.config/zotero-local-mcp/env` (the Sub-Sub folder, the tag list, the contact email).
-- The Sub-Sub folder, by default `~/Documents/Sub-Sub`, or `Sub-Sub` inside your Obsidian vault. In it: `Inbox/`, `Literature/`, `Syntheses/`, `Research/`, and `Zotero/` with `Zotero tags.md` (a starter tag list) and `Zotero agent.md` (the note formats). You can edit both files. In the flat layout, the folder has no subfolders, and the two files are `subsub-tags.md` and `subsub-agent.md` in its root.
+- The Sub-Sub folder, by default `~/Documents/Sub-Sub`, or `Sub-Sub` inside your Obsidian vault. In it: `Inbox/`, `Literature/`, `Syntheses/`, `Research/`, and `Zotero/` with `Zotero tags.md` (a starter tag list) and `Zotero agent.md` (the note formats). You can edit both files. In the flat layout, Sub-Sub makes no subfolders (your vault can keep its own, such as `Templates/`), and the two files are `subsub-tags.md` and `subsub-agent.md` in its root.
 
 `subsub init` never replaces a file that exists. To change your settings later, type `subsub init` again.
 

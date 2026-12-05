@@ -103,7 +103,7 @@ Se já usa o [pi](https://pi.dev), também pode acrescentar o Sub-Sub ao pi: `pi
 
 - Um ficheiro de definições: `~/.config/subsub/config.json`.
 - As definições do servidor do Zotero: `~/.config/zotero-local-mcp/env` (a pasta do Sub-Sub, a lista de etiquetas, o endereço de email de contacto).
-- A pasta do Sub-Sub, por omissão `~/Documents/Sub-Sub`, ou `Sub-Sub` dentro do seu cofre (vault) do Obsidian. Dentro dela: `Inbox/`, `Literature/`, `Syntheses/`, `Research/` e `Zotero/`, com `Zotero tags.md` (uma lista de etiquetas inicial) e `Zotero agent.md` (os formatos das notas). Pode editar os dois ficheiros. Na organização plana, a pasta não tem subpastas, e os dois ficheiros são `subsub-tags.md` e `subsub-agent.md`, na raiz da pasta.
+- A pasta do Sub-Sub, por omissão `~/Documents/Sub-Sub`, ou `Sub-Sub` dentro do seu cofre (vault) do Obsidian. Dentro dela: `Inbox/`, `Literature/`, `Syntheses/`, `Research/` e `Zotero/`, com `Zotero tags.md` (uma lista de etiquetas inicial) e `Zotero agent.md` (os formatos das notas). Pode editar os dois ficheiros. Na organização plana, o Sub-Sub não cria subpastas (o seu cofre pode manter as suas, como `Templates/`), e os dois ficheiros são `subsub-tags.md` e `subsub-agent.md`, na raiz da pasta.
 
 O `subsub init` nunca substitui um ficheiro que já existe. Para alterar as suas definições mais tarde, escreva outra vez `subsub init`.
 
@@ -121,7 +121,7 @@ Também pode escrever `subsub init` sem `--layout flat`. Nesse caso, selecione F
 
 Algumas regras:
 
-- O `subsub init` não usa a sua pasta pessoal como pasta plana.
+- O `subsub init` não usa a sua pasta de utilizador como pasta plana.
 - O `subsub init` recusa a organização plana numa pasta que tenha uma subpasta com um nome do Sub-Sub: `Inbox`, `Literature`, `Syntheses`, `Research` ou `Zotero`.
 - O `subsub init` não converte uma pasta de uma organização para a outra. Quando escreve outra vez `subsub init`, uma pasta plana continua plana.
 - Se já usou o Sub-Sub noutra pasta, o `subsub init` pode mover para a pasta plana os ficheiros de definições, as notas de revisão de etiquetas, os alertas e a fila de importação. Dá-lhes nomes que começam por `subsub-`. Não move as suas notas. Mova-as manualmente.

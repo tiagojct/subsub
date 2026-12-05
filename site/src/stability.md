@@ -43,7 +43,7 @@ Folders in your Sub-Sub folder. All three layouts work and all three stay:
 
 - TitleCase: `Sub-Sub/`, `Inbox/`, `Zotero tags.md`, `Zotero agent.md`, `Literature alerts.md`.
 - Lowercase: `sub-sub/`, `inbox/`, `zotero-tags.md`, `zotero-agent.md`, `literature-alerts.md`.
-- Flat, from 1.4.0: no subfolders. In the root: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, working files whose names start with `subsub-`, and notes with plain names (the citekey, or `YYYY-MM-DD-slug`). Each new note has the properties `type`, `subsub` and `date`.
+- Flat, from 1.4.0: Sub-Sub makes no subfolders (the vault can have its own, such as `Templates/`). In the root: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, working files whose names start with `subsub-`, and notes with plain names (the citekey, or `YYYY-MM-DD-slug`). Each new note has the properties `type`, `subsub` and `date`.
 
 Tools:
 

@@ -169,7 +169,7 @@ O Sub-Sub não altera o texto do manuscrito. O Starbuck escreve um relatório HT
 
 ## A sua pasta do Sub-Sub
 
-O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito. Na organização plana, o Sub-Sub não tem uma pasta própria: veja [A organização plana](#a-organizacao-plana).
+O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito. Na organização plana, o Sub-Sub não cria subpastas e escreve na raiz da pasta que escolheu, que pode ser a raiz do seu cofre: veja [A organização plana](#a-organizacao-plana).
 
 | Caminho | Conteúdo |
 |---|---|
@@ -198,9 +198,9 @@ Se escolheu a organização plana no `subsub init` (veja [Instalar](/pt/instalar
 | Outros ficheiros de `Inbox/` (alertas, rascunhos de email, rascunhos do `/feedback`) | `subsub-` e o nome, por exemplo `subsub-alerts-YYYY-MM-DD.md` |
 | `Research/.plans/` (planos e registos de triagem do `/lit`) | `subsub-plan-<slug>.md`, `subsub-screening-<slug>.md`, `subsub-screened-<slug>.ris` |
 | `Literature/smith2021.md` | `smith2021.md` |
-| Notas de `Syntheses/` e de `Research/` | Um nome em minúsculas, com hífenes. Uma nota com data é `YYYY-MM-DD-slug.md` (ano, mês, dia) |
+| Notas de `Syntheses/` e de `Research/` | Um nome em minúsculas, com hifens. Uma nota com data é `YYYY-MM-DD-slug.md` (ano, mês, dia) |
 
-Na organização plana, os nomes não têm maiúsculas, acentos nem traços baixos (_). O painel Notas e o `/notes` mostram apenas os ficheiros do Sub-Sub: os ficheiros cujo nome começa por `subsub-` e as notas cujas propriedades incluem `subsub`. As figuras que o Sub-Sub recorta de um PDF vão para a pasta de anexos do cofre (`attachmentFolderPath` em `.obsidian/app.json`), ou para a raiz quando o cofre não tem pasta de anexos.
+Na organização plana, os nomes não têm maiúsculas, acentos nem traços baixos (_). O painel Notas e o `/notes` mostram apenas os ficheiros do Sub-Sub: os ficheiros cujo nome começa por `subsub-` e as notas cujas propriedades incluem `subsub` com um género de nota conhecido (veja abaixo). As figuras que o Sub-Sub recorta de um PDF vão para a pasta de anexos do cofre (`attachmentFolderPath` em `.obsidian/app.json`), ou para a raiz quando o cofre não tem pasta de anexos.
 
 Cada ficheiro Markdown que o Sub-Sub escreve numa pasta plana começa com propriedades (front matter), entre as quais estas três:
 

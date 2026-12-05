@@ -169,7 +169,7 @@ Sub-Sub does not change the manuscript text. Starbuck writes an HTML report in a
 
 ## Your Sub-Sub folder
 
-Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it. In the flat layout, Sub-Sub has no folder of its own: see [The flat layout](#the-flat-layout).
+Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it. In the flat layout, Sub-Sub makes no subfolders and writes in the root of the folder that you chose, which can be the root of your vault: see [The flat layout](#the-flat-layout).
 
 | Path | Contents |
 |---|---|
@@ -200,7 +200,7 @@ If you chose the flat layout in `subsub init` (see [Install](/install/#the-flat-
 | `Literature/smith2021.md` | `smith2021.md` |
 | Notes in `Syntheses/` and `Research/` | A name in lowercase with hyphens. A dated note is `YYYY-MM-DD-slug.md` |
 
-Names in the flat layout have no capitals, no accents and no underscores. The Notes pane and `/notes` show only Sub-Sub's files: the files whose name starts with `subsub-`, and the notes whose front matter has the property `subsub`. Figures that Sub-Sub cuts from a PDF go in the attachment folder of the vault (`attachmentFolderPath` in `.obsidian/app.json`), or in the root when the vault has none.
+Names in the flat layout have no capitals, no accents and no underscores. The Notes pane and `/notes` show only Sub-Sub's files: the files whose name starts with `subsub-`, and the notes whose front matter has a `subsub` property with a known kind of note (see below). Figures that Sub-Sub cuts from a PDF go in the attachment folder of the vault (`attachmentFolderPath` in `.obsidian/app.json`), or in the root when the vault has none.
 
 Each Markdown file that Sub-Sub writes in a flat folder starts with front matter with three properties:
 
