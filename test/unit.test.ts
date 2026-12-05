@@ -4588,7 +4588,15 @@ test("init --layout flat on a vault root: the root is the folder, settings files
 	const tags = readFileSync(join(vault, "subsub-tags.md"), "utf8").replace(/\r\n/g, "\n");
 	assert.match(tags, /^---\nrequired_facets: topic, status\n/, "the template's own front matter stays");
 	assert.match(tags, /method\/statistical-modelling/);
-	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /Shared rules for Sub-Sub/);
+	const rules = readFileSync(join(vault, "subsub-agent.md"), "utf8");
+	assert.match(rules, /Shared rules for Sub-Sub/);
+	// The rules file names the flat files and links, not the folders of the other layouts.
+	assert.doesNotMatch(rules, /Inbox\/|Zotero\/|Literature\/|Syntheses\/|Research\/|\[\[Zotero |\[\[Literature alerts\]\]/);
+	assert.match(rules, /Tag list: \[\[subsub-tags\]\]\./);
+	assert.match(rules, /Sub-Sub writes subsub-import-queue\.md;/);
+	assert.match(rules, /Tag review notes \(subsub-tag-review-NN\.md\)/);
+	assert.match(rules, /- Folder: the root of this folder\. File name: the citekey/);
+	assert.match(rules, /- Folder: the root of this folder \(the flat layout has no subfolders\)\./);
 	const e = parseEnvFile(r.envFile);
 	assert.equal(e.ZOTERO_VAULT, vault);
 	assert.equal(e.ZOTERO_VOCAB, join(vault, "subsub-tags.md"));

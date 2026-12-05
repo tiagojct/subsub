@@ -86,6 +86,31 @@ export function flatProps(kind: string, date: string, noteTypes: Record<string, 
 	return `type: ${typeFor(kind, noteTypes)}\nsubsub: ${kind}\ndate: ${date}\n`;
 }
 
+/**
+ * The names of the folders layout and their flat names, as the flat paragraph of the prompt gives them
+ * (src/prompt.ts flatParagraph). Longer names come first, so a short one never cuts into a longer one.
+ */
+const FLAT_NAMES: ReadonlyArray<readonly [string, string]> = [
+	["Inbox/Zotero import queue.md", "subsub-import-queue.md"],
+	["Inbox/Zotero tag review NN.md", "subsub-tag-review-NN.md"],
+	["Inbox/Literature alerts YYYY-MM-DD.md", "subsub-alerts-YYYY-MM-DD.md"],
+	["Inbox/Zotero topic proposal.md", "subsub-topic-proposal.md"],
+	["Inbox/Zotero tag mapping.md", "subsub-tag-mapping.md"],
+	["Zotero/Zotero tags.md", "subsub-tags.md"],
+	["Zotero/Zotero agent.md", "subsub-agent.md"],
+	["Zotero/Literature alerts.md", "subsub-alerts.md"],
+	["[[Zotero tags]]", "[[subsub-tags]]"],
+	["[[Zotero agent]]", "[[subsub-agent]]"],
+	["[[Literature alerts]]", "[[subsub-alerts]]"],
+	["- Folder: Literature/.", "- Folder: the root of this folder."],
+	["- Folder: Syntheses/, unless the user names another.", "- Folder: the root of this folder (the flat layout has no subfolders)."],
+];
+
+/** A settings template of the folders layout with the file names, links and folders of a flat folder. */
+export function flatSettingsText(text: string): string {
+	return FLAT_NAMES.reduce((out, [from, to]) => out.split(from).join(to), text);
+}
+
 /** The local day as YYYY-MM-DD (not the UTC day: a note written at 00:30 is dated that day). */
 export function localDate(now = new Date()): string {
 	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;

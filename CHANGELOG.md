@@ -2,6 +2,10 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
+## Unreleased
+
+- `subsub init --layout flat`: the new `subsub-agent.md` named the files and folders of the folders layout (`Inbox/Zotero import queue.md`, `Literature/`, `[[Zotero tags]]`). Its links pointed to notes that do not exist in a flat folder. It now names the flat files: `subsub-import-queue.md`, `subsub-tag-review-NN.md`, the root of the folder and `[[subsub-tags]]`. A `subsub-agent.md` that is already there does not change: replace `[[Zotero tags]]` with `[[subsub-tags]]` in it by hand. Sub-Sub itself read the old names correctly.
+
 ## 1.4.0 (2026-12-05)
 
 Adds a third layout for the Sub-Sub folder, flat, for an Obsidian vault without folders. The Stability page adds the flat layout, its file names and the `noteTypes` setting; nothing on it is removed or renamed. Sub-Sub runs the Zotero server 0.10.0, which uses the same flat names.

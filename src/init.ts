@@ -47,7 +47,7 @@ import {
 	withStarbuck,
 } from "./config.ts";
 import { defaultRunner, starbuckCheck } from "./doctor.ts";
-import { flatProps, localDate, subsubKindOf, withFlatProps } from "./flat.ts";
+import { flatProps, flatSettingsText, localDate, subsubKindOf, withFlatProps } from "./flat.ts";
 import { applyMoves, dirName, FOLDER_NAME, layoutStyle, leftBehind, NOTE_DIRS, type NoteDir, planMoves, SETTINGS_DIR, SETTINGS_FILES, SETTINGS_FILES_FLAT, settingsTarget, SUBSUB_DIRS, subsubFolder } from "./layout.ts";
 import { KEY_PROVIDERS, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, type CustomProvider, saveCustomProvider } from "./providers.ts";
@@ -400,10 +400,12 @@ export async function runInit(
 			}
 		}
 	}
-	// A flat folder gets the properties of a settings file (type, subsub, date) in the front matter of each copy.
+	// A flat folder gets the properties of a settings file (type, subsub, date) in the front matter of each copy,
+	// and the flat names of the files, links and folders that the template names.
 	const copyTemplate = (template: string, target: string) => {
 		if (!flat) return copyFileSync(template, target);
-		writeFileSync(target, withFlatProps(readFileSync(template, "utf8"), flatProps("settings", localDate(), current.noteTypes)), { flag: "wx" });
+		const text = flatSettingsText(readFileSync(template, "utf8"));
+		writeFileSync(target, withFlatProps(text, flatProps("settings", localDate(), current.noteTypes)), { flag: "wx" });
 	};
 	if (tags !== "keep" && STARTER_TAGS[tags] && !existsSync(vocab)) {
 		mkdirSync(dirname(vocab), { recursive: true });
