@@ -512,7 +512,8 @@ test("flat layout: init, a tag review from the server, the notes list and the ga
 		// The server wrote the tag review in the root, with the subsub property and the vocabulary of the flat folder
 		const reviews = readdirSync(flat).filter((n) => /^subsub-tag-review-.*\.md$/.test(n));
 		assert.equal(reviews.length, 1, `${readdirSync(flat)}; ${JSON.stringify(tools[0]).slice(0, 400)}`);
-		const review = readFileSync(join(flat, reviews[0]), "utf8");
+		// The server writes text files with the line breaks of the system (CRLF on Windows).
+		const review = readFileSync(join(flat, reviews[0]), "utf8").replace(/\r\n/g, "\n");
 		assert.match(review, /^---\n(?:[\s\S]*?\n)?subsub: tag-review\n[\s\S]*?---\n/);
 		assert.match(review, /\| AAAA2222 \|[^\n]*topic\/medical-informatics/);
 		assert.ok(JSON.stringify(tools[0]).includes(reviews[0]), "the tool result names the note");
