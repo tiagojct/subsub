@@ -3686,7 +3686,7 @@ test("config: noteTypes merges into the default map, and a wrong value names the
 	assert.equal(load({ noteTypes: { synthesis: " idea " } }).noteTypes.synthesis, "idea", "the value is trimmed");
 	load({ noteTypes: { synthesis: "idea" } });
 	assert.equal(DEFAULT_NOTE_TYPES.synthesis, "note", "the default map is not changed by a user's map");
-	const expected = (f: string) => `Sub-Sub: in ${f}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}.`;
+	const expected = (f: string) => `Sub-Sub: in ${f}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}. A type is one line of plain text: it does not start with [ or { (YAML would read a list or a map), has no quote at its ends, and has no ": " or " #".`;
 	assert.equal(message({ noteTypes: { notes: "x" } }), expected(file), "a key that is not a note kind");
 	assert.equal(message({ noteTypes: "x" }), expected(file), "not an object");
 	assert.equal(message({ noteTypes: ["synthesis"] }), expected(file));
@@ -3694,11 +3694,11 @@ test("config: noteTypes merges into the default map, and a wrong value names the
 	assert.equal(message({ noteTypes: { synthesis: 3 } }), expected(file), "a value that is not a string");
 	assert.equal(message({ noteTypes: { synthesis: "" } }), expected(file), "a blank type would never pass the check");
 	assert.equal(message({ noteTypes: { synthesis: "a\nb" } }), expected(file), "one line only");
-	// a type is a plain value in a front matter line: no quote at its ends, no ": " or " #" (YAML would read them as syntax)
-	for (const bad of ['"idea"', "'idea'", '"idea', "idea'", " 'idea' ", "“idea”", "idea: one", "idea:", "idea #1", "#idea", "a\t#b", "a:\tb"]) {
+	// a type is a plain value in a front matter line: no quote at its ends, no ": " or " #", no [ or { at the start (YAML would read them as syntax)
+	for (const bad of ['"idea"', "'idea'", '"idea', "idea'", " 'idea' ", "“idea”", "idea: one", "idea:", "idea #1", "#idea", "a\t#b", "a:\tb", "[idea]", "[a, b]", "{idea}", "{a, b}", " [idea", "{"]) {
 		assert.equal(message({ noteTypes: { synthesis: bad } }), expected(file), JSON.stringify(bad));
 	}
-	for (const good of ["idea", "Idea note", "my-type", "a:b", "idea (1)", "it's", "C#", "type_2"]) {
+	for (const good of ["idea", "Idea note", "my-type", "a:b", "idea (1)", "it's", "C#", "type_2", "idea [1]", "a{b}"]) {
 		assert.equal(load({ noteTypes: { synthesis: good } }).noteTypes.synthesis, good, JSON.stringify(good));
 	}
 	assert.equal(message({ noteTypes: { tag_review: "note" } }), expected(file));
@@ -4612,7 +4612,7 @@ test("init --layout flat: subsub-agent.md is the marker, so it is created even w
 });
 
 test("init --layout flat: files moved from an earlier layout get the flat front matter of their kind", async () => {
-	const { localDate, subsubKindOf } = await import("../src/flat.ts");
+	const { subsubKindOf } = await import("../src/flat.ts");
 	const { home, vault, env, io } = flatInitSetup("subsub-initflat-moves-");
 	// The old notes folder of the config, in the old layout; the new folder is the flat vault.
 	const old = join(home, "Old");
@@ -4625,23 +4625,31 @@ test("init --layout flat: files moved from an earlier layout get the flat front 
 	writeFileSync(join(old, "Inbox", "Literature alerts 2026-12-04.md"), "# Alerts of the day\n");
 	writeFileSync(join(old, "Inbox", "Copy request 10.1000-xyz.md"), "# Request\n");
 	writeFileSync(join(old, "Inbox", "Zotero notes.txt"), "plain text");
+	writeFileSync(join(old, "Inbox", "Zotero 2026-11-30 feedback.md"), "# Feedback\n");
+	// A file that already says what it is keeps its front matter as it is.
+	const owned = "---\ntype: review\nsubsub: tag-review\ndate: 2024-05-01\n---\n| x |\n";
+	writeFileSync(join(old, "Inbox", "Zotero tag review 4.md"), owned);
+	// The date is the file's own: from its name when it has one, else its last change (the local day), never the day of init.
+	const changed = new Date(2025, 2, 7, 12, 0, 0);
+	for (const dir of ["Systems", "Inbox"]) for (const f of readdirSync(join(old, dir))) utimesSync(join(old, dir, f), changed, changed);
 	writeFileSync(env.SUBSUB_CONFIG, JSON.stringify({ vault: old }));
-	const before = localDate();
 	const r = await runInit(io, { layout: "flat", folder: vault, move: "yes" }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
 	assert.equal(r.notes, vault);
-	const kinds: Record<string, string> = {
-		"subsub-agent.md": "settings",
-		"subsub-alerts.md": "settings",
-		"subsub-tag-review-3.md": "tag-review",
-		"subsub-import-queue.md": "import-queue",
-		"subsub-alerts-2026-12-04.md": "alerts",
-		"subsub-copy-request-10-1000-xyz.md": "copy-request",
+	const kinds: Record<string, [string, string]> = {
+		"subsub-agent.md": ["settings", "2025-03-07"],
+		"subsub-alerts.md": ["settings", "2025-03-07"],
+		"subsub-tag-review-3.md": ["tag-review", "2025-03-07"],
+		"subsub-import-queue.md": ["import-queue", "2025-03-07"],
+		"subsub-alerts-2026-12-04.md": ["alerts", "2026-12-04"],
+		"subsub-copy-request-10-1000-xyz.md": ["copy-request", "2025-03-07"],
+		"subsub-2026-11-30-feedback.md": ["feedback", "2026-11-30"],
 	};
-	for (const [name, kind] of Object.entries(kinds)) {
+	for (const [name, [kind, date]] of Object.entries(kinds)) {
 		const text = readFileSync(join(vault, name), "utf8");
 		assert.equal(subsubKindOf(text), kind, name);
-		assert.match(text, new RegExp(`\\ntype: note\\nsubsub: ${kind}\\ndate: ${before}\\n---\\n`), name);
+		assert.match(text, new RegExp(`\\ntype: note\\nsubsub: ${kind}\\ndate: ${date}\\n---\\n`), name);
 	}
+	assert.equal(readFileSync(join(vault, "subsub-tag-review-4.md"), "utf8"), owned, "a known subsub kind: left as it is");
 	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /---\nOLD RULES\n$/, "the text stays");
 	assert.match(readFileSync(join(vault, "subsub-alerts.md"), "utf8"), /^---\nqueries: 2\ntype: note\n/, "the old front matter stays");
 	assert.match(readFileSync(join(vault, "subsub-tag-review-3.md"), "utf8"), /^---\ntitle: Review 3\ntype: note\nsubsub: tag-review\n/);

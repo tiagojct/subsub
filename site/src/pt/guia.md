@@ -169,7 +169,7 @@ O Sub-Sub não altera o texto do manuscrito. O Starbuck escreve um relatório HT
 
 ## A sua pasta do Sub-Sub
 
-O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito. Na organização plana, o Sub-Sub não cria subpastas e escreve na raiz da pasta que escolheu, que pode ser a raiz do seu cofre: veja [A organização plana](#a-organizacao-plana).
+O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito. Na organização plana, o Sub-Sub escreve na raiz da pasta que escolheu, que pode ser a raiz do seu cofre: veja [A organização plana](#a-organizacao-plana). Não cria aí subpastas, com duas exceções: a pasta de anexos do cofre, que o Sub-Sub cria para as figuras quando não existe, e a pasta `_starbuck` de um relatório do Starbuck, ao lado do manuscrito.
 
 | Caminho | Conteúdo |
 |---|---|
@@ -224,4 +224,4 @@ Os ficheiros `subsub-` ficam juntos na lista. Para os esconder numa Base do Obsi
 !file.name.startsWith("subsub-")
 ```
 
-O Sub-Sub não altera uma nota sua sem o seu Sim: o modelo não pode escrever por cima dela e, para lhe acrescentar texto, o Sub-Sub mostra-lhe primeiro a alteração. O Sub-Sub não escreve nas subpastas do cofre. Veja [Como funciona](/pt/como-funciona/#flat-layout).
+O Sub-Sub não altera uma nota sua sem o seu Sim: o modelo não pode escrever por cima dela e, para lhe acrescentar texto, o Sub-Sub mostra-lhe primeiro a alteração. O Sub-Sub não escreve nas subpastas do cofre, com duas exceções: as figuras que o Sub-Sub recorta de um PDF vão para a pasta de anexos do cofre, e um relatório do Starbuck vai para uma pasta `_starbuck` ao lado do manuscrito. Veja [Como funciona](/pt/como-funciona/#flat-layout).

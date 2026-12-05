@@ -113,11 +113,11 @@ export function codeNote(folder: string, dir: NoteDir, title: string, kind: stri
 
 /**
  * True when text can be the type of a kind of note: one line, written as it is after "type:" in a
- * front matter line. No quote at its ends, no ": " or " #" (YAML reads them as syntax), no
- * leading or trailing blanks.
+ * front matter line. No quote at its ends, no ": " or " #" (YAML reads them as syntax), no [ or {
+ * at the start (YAML reads a list or a map), no leading or trailing blanks.
  */
 export function isTypeValue(text: string): boolean {
-	return text === text.trim() && /^[^\r\n]+$/.test(text) && !/^["'“”‘’]|["'“”‘’]$/.test(text) && !/(?:^|\s)#|:(?:\s|$)/.test(text);
+	return text === text.trim() && /^[^\r\n]+$/.test(text) && !/^["'“”‘’[{]|["'“”‘’]$/.test(text) && !/(?:^|\s)#|:(?:\s|$)/.test(text);
 }
 
 /** An empty front matter block: the opening --- line and the closing --- line, nothing between. */

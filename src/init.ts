@@ -27,7 +27,7 @@
  * and for custom: --provider-url, --provider-key, --provider-model.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -47,7 +47,7 @@ import {
 	withStarbuck,
 } from "./config.ts";
 import { defaultRunner, starbuckCheck } from "./doctor.ts";
-import { flatProps, localDate, withFlatProps } from "./flat.ts";
+import { flatProps, localDate, subsubKindOf, withFlatProps } from "./flat.ts";
 import { applyMoves, dirName, FOLDER_NAME, layoutStyle, leftBehind, NOTE_DIRS, type NoteDir, planMoves, SETTINGS_DIR, SETTINGS_FILES, SETTINGS_FILES_FLAT, settingsTarget, SUBSUB_DIRS, subsubFolder } from "./layout.ts";
 import { KEY_PROVIDERS, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, type CustomProvider, saveCustomProvider } from "./providers.ts";
@@ -87,6 +87,14 @@ function movedKind(name: string): string | undefined {
 	if (n.startsWith("subsub-copy-request-")) return "copy-request";
 	if (/^subsub-\d{4}-\d{2}-\d{2}-feedback/.test(n)) return "feedback";
 	return undefined;
+}
+
+/**
+ * The date of a file that init moved into a flat folder: the date in its name (subsub-alerts-YYYY-MM-DD,
+ * subsub-YYYY-MM-DD-feedback), else the local day of its last change. Not the day of init: the file is older.
+ */
+function movedDate(file: string): string {
+	return /^subsub-(?:alerts-)?(\d{4}-\d{2}-\d{2})/.exec(basename(file).toLowerCase())?.[1] ?? localDate(statSync(file).mtime);
 }
 
 export interface InitIO {
@@ -368,9 +376,13 @@ export async function runInit(
 		applyMoves(moves);
 		// In a flat folder every file of Sub-Sub's says what it is, so the moved files get the flat front matter too.
 		if (flat) {
+			// A file that already has a known subsub kind says what it is: it stays as it is.
 			for (const m of moves) {
 				const kind = movedKind(basename(m.to));
-				if (kind) writeFileSync(m.to, withFlatProps(readFileSync(m.to, "utf8"), flatProps(kind, localDate(), current.noteTypes)));
+				if (!kind) continue;
+				const text = readFileSync(m.to, "utf8");
+				if (subsubKindOf(text) !== undefined) continue;
+				writeFileSync(m.to, withFlatProps(text, flatProps(kind, movedDate(m.to), current.noteTypes)));
 			}
 		}
 	}

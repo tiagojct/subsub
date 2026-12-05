@@ -185,7 +185,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SubsubConfig {
 		const given: unknown = user.noteTypes;
 		const entries = given && typeof given === "object" && !Array.isArray(given) ? Object.entries(given) : undefined;
 		if (!entries || !entries.every(([kind, type]) => isNoteKind(kind) && typeof type === "string" && isTypeValue(type.trim()))) {
-			throw new Error(`Sub-Sub: in ${file}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}.`);
+			throw new Error(`Sub-Sub: in ${file}, "noteTypes" maps note kinds (literature-note, reading-note, ...) to a type, for example {"synthesis": "note"}. A type is one line of plain text: it does not start with [ or { (YAML would read a list or a map), has no quote at its ends, and has no ": " or " #".`);
 		}
 		for (const [kind, type] of entries) noteTypes[kind] = String(type).trim();
 	}

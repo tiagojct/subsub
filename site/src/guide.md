@@ -169,7 +169,7 @@ Sub-Sub does not change the manuscript text. Starbuck writes an HTML report in a
 
 ## Your Sub-Sub folder
 
-Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it. In the flat layout, Sub-Sub makes no subfolders and writes in the root of the folder that you chose, which can be the root of your vault: see [The flat layout](#the-flat-layout).
+Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it. In the flat layout, Sub-Sub writes in the root of the folder that you chose, which can be the root of your vault: see [The flat layout](#the-flat-layout). It makes no subfolders there, with two exceptions: the vault's attachment folder, which Sub-Sub creates for figures when it is absent, and the `_starbuck` folder of a Starbuck report, next to the manuscript.
 
 | Path | Contents |
 |---|---|
@@ -224,4 +224,4 @@ The `subsub-` files sort together. To hide them in an Obsidian Base, add this fi
 !file.name.startsWith("subsub-")
 ```
 
-Sub-Sub does not change a note of yours without your Yes: the model cannot write over one, and to add to one, Sub-Sub shows you the change first. Sub-Sub does not write into the subfolders of the vault. See [How it works](/how-it-works/#flat-layout).
+Sub-Sub does not change a note of yours without your Yes: the model cannot write over one, and to add to one, Sub-Sub shows you the change first. Sub-Sub does not write into the subfolders of the vault, with two exceptions: figures that Sub-Sub cuts from a PDF go in the attachment folder of the vault, and a Starbuck report goes in a `_starbuck` folder next to the manuscript. See [How it works](/how-it-works/#flat-layout).
