@@ -802,7 +802,10 @@ test("the npm package: installed with npm install -g, it starts pi with Sub-Sub"
 const PTY = { skip: process.platform === "win32" ? "no pseudo-terminal on Windows" : false, timeout: 240_000 };
 
 async function inTerminal(steps: unknown[], cols = 100, name = "last", command: string[] = ["--here"]): Promise<{ text: string; raw: string; exit: number | null; failed: string | null }> {
-	const home = join(work, "home-pty");
+	// A home of its own for each run: pi records Sub-Sub's version in the home's settings.json on the first start, and on each
+	// later start shows the CHANGELOG sections newer than that version ("Extension Updates"; a 1.4.0 section before the bump
+	// of package.json). In a narrow terminal that text pushed the header out of view, so a run passed alone and failed after another.
+	const home = join(work, `home-pty-${name}`);
 	const agentDir = join(home, ".subsub", "agent");
 	mkdirSync(agentDir, { recursive: true });
 	writeFileSync(join(agentDir, "models.json"), readFileSync(join(work, "agent", "models.json")));
