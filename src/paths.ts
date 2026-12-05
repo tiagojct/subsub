@@ -113,14 +113,24 @@ export function buildPolicy(opts: { vault?: string; cwd: string; serverDir: stri
  */
 export type PathVerdict = { ok: true } | { ok: false; why: string; refuse?: true; userNote?: true };
 
+/** The first hidden name of target below folder (.git, .obsidian, .hidden.md), else undefined. */
+function hiddenPart(target: string, folder: string): string | undefined {
+	return relative(folder, target).split(/[\\/]/).find((part) => part.startsWith(".") && part !== "." && part !== "..");
+}
+
 export function judgePath(target: string, policy: PathPolicy): PathVerdict {
+	// Notes never live in hidden folders; .git/hooks, .obsidian/plugins or .vscode can run code.
+	// Only the part inside the folder counts, so a vault under ~/.something still works.
+	// In a flat folder Sub-Sub does not write into them at all, so this comes before the questions below.
+	if (policy.flat && within(target, policy.flat.root)) {
+		const hidden = hiddenPart(target, policy.flat.root);
+		if (hidden) return { ok: false, refuse: true, why: `it is in a hidden folder or file (${hidden})` };
+	}
 	const hit = policy.protectedPaths.find((p) => within(target, p));
 	if (hit) return { ok: false, why: `it changes a protected file or folder (${hit})` };
 	const root = policy.allowed.find((a) => within(target, a));
 	if (!root) return { ok: false, why: "it is outside the vault and the working folder" };
-	// Notes never live in hidden folders; .git/hooks, .obsidian/plugins or .vscode can run code.
-	// Only the part inside the folder counts, so a vault under ~/.something still works.
-	const hidden = relative(root, target).split(/[\\/]/).find((part) => part.startsWith(".") && part !== "." && part !== "..");
+	const hidden = hiddenPart(target, root);
 	if (hidden) return { ok: false, why: `it is in a hidden folder or file (${hidden})` };
 	if (policy.flat && within(target, policy.flat.root)) return judgeFlat(target, policy.flat);
 	return { ok: true };
@@ -201,7 +211,7 @@ function judgeOwnership(target: string, shown: string, e: Stats | "unknown"): Pa
  * user's own notes, so the place alone does not protect them: Sub-Sub may create a file in the root and change
  * its own files; any other file in the root is the user's. A Sub-Sub folder that exists (Inbox/, Research/, ...:
  * then naming puts Sub-Sub's notes there) has the same rules as the root, at any depth. The attachment folder
- * takes images. Every other subfolder is the user's (Templates/ and the rest). A new root entry with a Sub-Sub
+ * takes new images; an image that is there is the user's. Every other subfolder is the user's (Templates/ and the rest). A new root entry with a Sub-Sub
  * folder name is refused: it would change the layout. A link that leads nowhere is refused: a write would follow
  * it and create the file wherever it points (a link that leads somewhere is already resolved).
  */
@@ -224,7 +234,11 @@ function judgeFlat(target: string, flat: { root: string; attachments: string }):
 		// The attachment folder counts only when it is a folder inside the root (not the root, not a link out of it or above it).
 		const hasAttachmentFolder = within(attachments, root) && !within(root, attachments);
 		const inAttachments = hasAttachmentFolder && within(target, attachments) && !within(attachments, target);
-		return inAttachments && IMAGE_EXTENSIONS.includes(extname(target).toLowerCase()) ? { ok: true } : subfolder;
+		if (!inAttachments || !IMAGE_EXTENSIONS.includes(extname(target).toLowerCase())) return subfolder;
+		// A new image only: an image that is there is the user's, like a note of theirs.
+		if (e === undefined) return { ok: true };
+		if (e !== "unknown" && e.isDirectory()) return { ok: false, refuse: true, why: `it is a folder (${names.join("/")}), not a file` };
+		return { ok: false, userNote: true, why: `it is your own file (${names.join("/")}), not one Sub-Sub wrote` };
 	}
 	if (e === undefined) {
 		if (isSubsubFolderName(names[0])) return { ok: false, refuse: true, why: `it would turn the flat folder into a folder layout (${names[0]})` };

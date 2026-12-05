@@ -775,10 +775,14 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			if (!verdict.ok && verdict.refuse) return { block: true, reason: `Sub-Sub does not write there: ${verdict.why}.` };
 			const note = basename(target);
 			if (!verdict.ok && verdict.userNote && name === "write") {
+				// An image or other file of the user's (the attachment folder takes only new images): a new name, not a section.
+				if (!note.toLowerCase().endsWith(".md")) return { block: true, reason: `${note} is ${user}'s own file. Do not replace it. Write to a new file name.` };
 				const today = localDate();
 				return { block: true, reason: `${note} is ${user}'s own note. Do not replace it. To add to it, use edit and append a section at the end headed "## ${today} Sub-Sub"; ${user} sees the change and decides.` };
 			}
-			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal, policy.flat?.root);
+			// An edit of the user's own note (a citekey collision: smith2021.md is theirs) keeps their front matter:
+			// the literature note rules are for Sub-Sub's notes; the quote check still runs.
+			const noteProblem = await literatureNoteProblem(name, target, input, ctx.signal, policy.flat?.root, !verdict.ok && verdict.userNote === true);
 			if (noteProblem) return { block: true, reason: noteProblem };
 			if (verdict.ok) return undefined;
 			if (!ctx.hasUI) return { block: true, reason: `Writing ${target} needs ${user}'s approval: ${verdict.why}.` };
@@ -907,8 +911,9 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 	 * A literature note (front matter with a citekey) must state its evidence, and a note written
 	 * from the full text may quote only what the full text says; see notes.ts. In a flat folder
 	 * (flatRoot), a new note in the root must first have the flat front matter (checkFlatNote).
+	 * `userNote`: the target is the user's own note (paths.ts); its front matter is theirs, so only the quote check runs.
 	 */
-	async function literatureNoteProblem(name: string, target: string, input: Record<string, unknown>, signal?: AbortSignal, flatRoot?: string): Promise<string | undefined> {
+	async function literatureNoteProblem(name: string, target: string, input: Record<string, unknown>, signal?: AbortSignal, flatRoot?: string, userNote = false): Promise<string | undefined> {
 		if (!target.toLowerCase().endsWith(".md")) return undefined;
 		// A new note in the root of a flat folder says what it is in its front matter (flat.ts).
 		if (flatRoot && name === "write" && within(dirname(target), flatRoot) && within(flatRoot, dirname(target)) && !existsSync(target)) {
@@ -923,7 +928,7 @@ export async function createSubsub(pi: ExtensionAPI, deps: SubsubDeps = {}): Pro
 			text = await editedText(before, input.edits as Array<{ oldText?: unknown; newText?: unknown }>);
 		}
 		if (text === undefined) return undefined;
-		const problem = checkLiteratureNote(text);
+		const problem = userNote ? undefined : checkLiteratureNote(text);
 		if (problem) return problem;
 		const front = frontMatter(text);
 		const key = itemKeyOf(text);

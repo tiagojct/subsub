@@ -3815,19 +3815,71 @@ test("flat gate: links in the vault are judged by where they lead; a broken link
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("flat gate: hidden folders keep today's verdict", async () => {
+test("flat gate: hidden folders and files in the root are refused, with no question", async () => {
 	const { judgePath } = await import("../src/paths.ts");
 	const dir = flatVault();
 	const policy = await flatPolicy(dir);
-	const obs = judgePath(join(dir, ".obsidian", "x.json"), policy);
-	assert.equal(obs.ok, false);
-	assert.match((obs as { why: string }).why, /protected/);
-	assert.ok(!("refuse" in obs));
-	const git = judgePath(join(dir, ".git", "hooks", "pre-commit"), policy);
-	assert.deepEqual(git, { ok: false, why: "it is in a hidden folder or file (.git)" });
-	const { call, asked } = await flatHook(dir);
-	assert.equal((await call("write", { path: ".git/hooks/pre-commit", content: "x" }))?.block, true);
-	assert.equal(asked.length, 1, "today's approval dialog");
+	for (const p of [".obsidian/app.json", ".obsidian/x.json", ".git/hooks/x", ".git/hooks/pre-commit", ".hidden.md", "Attachments/.cache/fig.png"]) {
+		const v = judgePath(join(dir, p), policy);
+		assert.equal(v.ok, false, p);
+		assert.equal((v as { refuse?: true }).refuse, true, p);
+		assert.match((v as { why: string }).why, /^it is in a hidden folder or file \(\.[a-z]+(\.md)?\)$/, p);
+	}
+	assert.deepEqual(judgePath(join(dir, ".git", "x"), policy), { ok: false, refuse: true, why: "it is in a hidden folder or file (.git)" });
+	const { call, asked } = await flatHook(dir, { confirm: true });
+	for (const p of [".git/hooks/x", ".obsidian/app.json"]) {
+		const r = await call("write", { path: p, content: "x" });
+		assert.equal(r?.block, true, p);
+		assert.equal(r.reason, `Sub-Sub does not write there: it is in a hidden folder or file (${p.split("/")[0]}).`, p);
+		assert.equal((await call("edit", { path: p, edits: [{ oldText: "a", newText: "b" }] }))?.block, true, p);
+	}
+	assert.equal(asked.length, 0, "a refusal asks nothing, even with a yes ready");
+	rmSync(dir, { recursive: true, force: true });
+	// A flat vault under a hidden folder still works: only the part below the root counts.
+	const base = realpathSync(mkdtempSync(join(tmpdir(), "subsub-flat-hidden-")));
+	const under = join(base, ".vaults", "Notes");
+	mkdirSync(under, { recursive: true });
+	writeFileSync(join(under, "subsub-agent.md"), "# Rules\n");
+	assert.deepEqual(judgePath(join(under, "new-note.md"), await flatPolicy(under)), { ok: true });
+	rmSync(base, { recursive: true, force: true });
+});
+
+test("flat gate: an existing image in the attachment folder is the user's: a write is refused, an edit asks", async () => {
+	const { judgePath } = await import("../src/paths.ts");
+	const dir = flatVault();
+	writeFileSync(join(dir, "Attachments", "photo.png"), "png");
+	writeFileSync(join(dir, "Attachments", "diagram.svg"), "<svg>old</svg>\n");
+	const policy = await flatPolicy(dir);
+	assert.deepEqual(judgePath(join(dir, "Attachments", "photo.png"), policy), { ok: false, userNote: true, why: "it is your own file (Attachments/photo.png), not one Sub-Sub wrote" });
+	assert.equal((judgePath(join(dir, "Attachments", "diagram.svg"), policy) as { userNote?: true }).userNote, true);
+	assert.deepEqual(judgePath(join(dir, "Attachments", "new.png"), policy), { ok: true }, "a new image");
+	const { call, asked } = await flatHook(dir, { confirm: false });
+	const w = await call("write", { path: "Attachments/photo.png", content: "x" });
+	assert.equal(w?.block, true);
+	assert.equal(w.reason, "photo.png is the user's own file. Do not replace it. Write to a new file name.");
+	assert.equal(asked.length, 0);
+	const e = await call("edit", { path: "Attachments/diagram.svg", edits: [{ oldText: "old", newText: "new" }] });
+	assert.equal(e?.block, true);
+	assert.equal(asked.length, 1, "an edit shows the preview and asks");
+	assert.equal(asked[0].title, "Sub-Sub: change your note diagram.svg?");
+	assert.equal(readFileSync(join(dir, "Attachments", "photo.png"), "utf8"), "png");
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("flat gate: an append to the user's own source note is not held to the literature note rules; it asks with the preview", async () => {
+	const dir = flatVault();
+	writeFileSync(join(dir, "smith2021.md"), "---\ntype: source\ncitekey: smith2021\nyear: 2021\n---\n# Smith 2021\n\nMy own reading, p. 4.\n");
+	const { call, asked } = await flatHook(dir, { confirm: false });
+	const edit = { path: "smith2021.md", edits: [{ oldText: "My own reading, p. 4.\n", newText: "My own reading, p. 4.\n\n## 2026-12-05 Sub-Sub\n\nA reading note.\n" }] };
+	const e = await call("edit", edit);
+	assert.equal(e?.block, true);
+	assert.equal(e.reason, "the user did not allow the change to that note.", "the preview question, not the evidence rule");
+	assert.equal(asked.length, 1);
+	assert.equal(asked[0].title, "Sub-Sub: change your note smith2021.md?");
+	// A new literature note in the root keeps the whole check.
+	const w = await call("write", { path: "jones2020.md", content: "---\ntype: source\nsubsub: literature-note\ndate: 2026-12-05\ncitekey: jones2020\nyear: 2020\nurl: https://doi.org/10.1/x\n---\n# Jones\n" });
+	assert.equal(w?.block, true);
+	assert.match(w.reason, /needs "evidence:"/);
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -4076,7 +4128,7 @@ test("flat gate: the marker turns the gate on, whatever folders appear; Sub-Sub'
 		assert.deepEqual(judgePath(join(dir, "Research", "2026-12-02-digest.md"), policy), { ok: true }, "Sub-Sub's own note");
 		assert.deepEqual(judgePath(join(dir, "Research", "user-own.md"), policy), { ok: false, userNote: true, why: "it is your own note (Research/user-own.md), not one Sub-Sub wrote" });
 		assert.deepEqual(judgePath(join(dir, "Inbox", "x.md"), policy), { ok: true });
-		assert.equal((judgePath(join(dir, "Research", ".hidden", "x.md"), policy) as { why: string }).why, "it is in a hidden folder or file (.hidden)");
+		assert.deepEqual(judgePath(join(dir, "Research", ".hidden", "x.md"), policy), { ok: false, refuse: true, why: "it is in a hidden folder or file (.hidden)" });
 		assert.equal((judgePath(join(dir, "Literature", "x.md"), policy) as { refuse?: true }).refuse, true, "a Sub-Sub folder that does not exist is not made");
 		assert.equal((judgePath(join(dir, "Attachments", "x.md"), policy) as { refuse?: true }).refuse, true);
 		assert.deepEqual(judgePath(join(dir, "Attachments", "fig.png"), policy), { ok: true });
@@ -4475,6 +4527,43 @@ test("init --layout flat: subsub-agent.md is the marker, so it is created even w
 	assert.equal(readFileSync(join(vault, "subsub-agent.md"), "utf8"), "MY RULES");
 	assert.equal(readFileSync(join(vault, "subsub-tags.md"), "utf8"), "MY TAGS");
 	assert.deepEqual(r.created, []);
+});
+
+test("init --layout flat: files moved from an earlier layout get the flat front matter of their kind", async () => {
+	const { localDate, subsubKindOf } = await import("../src/flat.ts");
+	const { home, vault, env, io } = flatInitSetup("subsub-initflat-moves-");
+	// The old notes folder of the config, in the old layout; the new folder is the flat vault.
+	const old = join(home, "Old");
+	mkdirSync(join(old, "Systems"), { recursive: true });
+	mkdirSync(join(old, "Inbox"));
+	writeFileSync(join(old, "Systems", "Zotero agent.md"), "OLD RULES\n");
+	writeFileSync(join(old, "Systems", "Literature alerts.md"), "---\nqueries: 2\n---\n# Alerts\n");
+	writeFileSync(join(old, "Inbox", "Zotero tag review 3.md"), "---\ntitle: Review 3\n---\n| a | b |\n");
+	writeFileSync(join(old, "Inbox", "Zotero import queue.md"), "# Queue\n");
+	writeFileSync(join(old, "Inbox", "Literature alerts 2026-12-04.md"), "# Alerts of the day\n");
+	writeFileSync(join(old, "Inbox", "Copy request 10.1000-xyz.md"), "# Request\n");
+	writeFileSync(join(old, "Inbox", "Zotero notes.txt"), "plain text");
+	writeFileSync(env.SUBSUB_CONFIG, JSON.stringify({ vault: old }));
+	const before = localDate();
+	const r = await runInit(io, { layout: "flat", folder: vault, move: "yes" }, env, { home, fetch: FLAT_INIT_NOT_FOUND });
+	assert.equal(r.notes, vault);
+	const kinds: Record<string, string> = {
+		"subsub-agent.md": "settings",
+		"subsub-alerts.md": "settings",
+		"subsub-tag-review-3.md": "tag-review",
+		"subsub-import-queue.md": "import-queue",
+		"subsub-alerts-2026-12-04.md": "alerts",
+		"subsub-copy-request-10-1000-xyz.md": "copy-request",
+	};
+	for (const [name, kind] of Object.entries(kinds)) {
+		const text = readFileSync(join(vault, name), "utf8");
+		assert.equal(subsubKindOf(text), kind, name);
+		assert.match(text, new RegExp(`\\ntype: note\\nsubsub: ${kind}\\ndate: ${before}\\n---\\n`), name);
+	}
+	assert.match(readFileSync(join(vault, "subsub-agent.md"), "utf8"), /---\nOLD RULES\n$/, "the text stays");
+	assert.match(readFileSync(join(vault, "subsub-alerts.md"), "utf8"), /^---\nqueries: 2\ntype: note\n/, "the old front matter stays");
+	assert.match(readFileSync(join(vault, "subsub-tag-review-3.md"), "utf8"), /^---\ntitle: Review 3\ntype: note\nsubsub: tag-review\n/);
+	assert.equal(readFileSync(join(vault, "subsub-notes.txt"), "utf8"), "plain text", "not Markdown: unchanged");
 });
 
 test("init keeps a flat folder flat: no Layout question, the folder is the default, nothing is replaced", async () => {

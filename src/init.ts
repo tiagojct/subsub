@@ -29,7 +29,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import {
@@ -71,6 +71,22 @@ export function modelsAfterLogin(env: NodeJS.ProcessEnv, provider: string, spec?
 	if (Object.keys(loadConfig(env).models).length) return;
 	if (spec) saveConfig({ models: { librarian: spec, researcher: spec }, model: undefined }, env);
 	else if (provider === "opencode-go") saveConfig({ models: TESTED_MODELS, model: undefined }, env);
+}
+
+/**
+ * The kind (WORK_KINDS in flat.ts) of a Markdown file that init moved into a flat folder, from its new name;
+ * undefined for any other name, which is then left as it is.
+ */
+function movedKind(name: string): string | undefined {
+	const n = name.toLowerCase();
+	if (!n.endsWith(".md")) return undefined;
+	if ((Object.values(SETTINGS_FILES_FLAT) as string[]).includes(n)) return "settings";
+	if (n.startsWith("subsub-tag-review-")) return "tag-review";
+	if (n.startsWith("subsub-import-queue")) return "import-queue";
+	if (/^subsub-alerts-\d{4}-\d{2}-\d{2}/.test(n)) return "alerts";
+	if (n.startsWith("subsub-copy-request-")) return "copy-request";
+	if (/^subsub-\d{4}-\d{2}-\d{2}-feedback/.test(n)) return "feedback";
+	return undefined;
 }
 
 export interface InitIO {
@@ -348,7 +364,16 @@ export async function runInit(
 	}
 
 	// ---- write
-	if (move === "yes") applyMoves(moves);
+	if (move === "yes") {
+		applyMoves(moves);
+		// In a flat folder every file of Sub-Sub's says what it is, so the moved files get the flat front matter too.
+		if (flat) {
+			for (const m of moves) {
+				const kind = movedKind(basename(m.to));
+				if (kind) writeFileSync(m.to, withFlatProps(readFileSync(m.to, "utf8"), flatProps(kind, localDate(), current.noteTypes)));
+			}
+		}
+	}
 	if (flat) {
 		// No subfolders: the folder itself.
 		if (!existsSync(notes)) {
