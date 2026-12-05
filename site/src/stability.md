@@ -37,11 +37,13 @@ Files and settings:
 - The settings file `~/.config/subsub/config.json`, or the file named in `SUBSUB_CONFIG`.
 - The folder `~/.subsub/agent`, or the folder named in `SUBSUB_AGENT_DIR`. The variable `SUBSUB_UV` also stays.
 - These keys in the settings file: `userName`, `about`, `language`, `setup`, `serverDir`, `envFile`, `vault`, `models`, `defaultMode`, `vaultContext`, `sharedRules`, `startTimeout`, `uvPath`, `look`, `quotes`, `themes`, `themesLibrarian`, `costLimit`.
+- From 1.4.0, the key `noteTypes` and the kinds of note that it maps: `literature-note`, `reading-note`, `synthesis`, `review`, `reading-list`, `comparison`, `digest`, `extraction-sheet`, `ai-statement`, `gaps`.
 
-Folders in your Sub-Sub folder. Both layouts work and both stay:
+Folders in your Sub-Sub folder. All three layouts work and all three stay:
 
 - TitleCase: `Sub-Sub/`, `Inbox/`, `Zotero tags.md`, `Zotero agent.md`, `Literature alerts.md`.
 - Lowercase: `sub-sub/`, `inbox/`, `zotero-tags.md`, `zotero-agent.md`, `literature-alerts.md`.
+- Flat, from 1.4.0: no subfolders. In the root: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, working files whose names start with `subsub-`, and notes with plain names (the citekey, or `YYYY-MM-DD-slug`). Each new note has the properties `type`, `subsub` and `date`.
 
 Tools:
 

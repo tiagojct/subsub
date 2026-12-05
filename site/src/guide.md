@@ -169,7 +169,7 @@ Sub-Sub does not change the manuscript text. Starbuck writes an HTML report in a
 
 ## Your Sub-Sub folder
 
-Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it.
+Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this folder is in your Documents folder. If you use Obsidian, `subsub init` puts it inside your vault, and Sub-Sub leaves the rest of the vault alone. Two things go elsewhere: a manuscript review (`/review`) goes next to the manuscript, and a Starbuck report goes in a `_starbuck` folder next to it. In the flat layout, Sub-Sub has no folder of its own: see [The flat layout](#the-flat-layout).
 
 | Path | Contents |
 |---|---|
@@ -182,3 +182,46 @@ Sub-Sub keeps its notes and settings in one folder, `Sub-Sub`. By default this f
 | `Zotero/Literature alerts.md` | The searches for weekly alerts (optional) |
 
 Before version 0.9, the files of `Zotero/` were in `Systems/`, and the folder could be a whole vault. Type `subsub init` to move them. It moves only the files that Sub-Sub made, and never replaces a file.
+
+### The flat layout
+
+If you chose the flat layout in `subsub init` (see [Install](/install/#the-flat-layout)), Sub-Sub writes every file in the root of the folder. In an Obsidian vault, the root is the vault itself. The paths in this guide then change:
+
+| Folder layout | Flat layout |
+|---|---|
+| `Zotero/Zotero tags.md` | `subsub-tags.md` |
+| `Zotero/Zotero agent.md` | `subsub-agent.md` |
+| `Zotero/Literature alerts.md` | `subsub-alerts.md` |
+| `Inbox/Zotero tag review 01.md` | `subsub-tag-review-01.md` |
+| `Inbox/Zotero import queue.md` | `subsub-import-queue.md` |
+| `Inbox/Zotero topic proposal.md` | `subsub-topic-proposal.md` |
+| Other files in `Inbox/` (alerts, email drafts, `/feedback` drafts) | `subsub-` and the name, for example `subsub-alerts-YYYY-MM-DD.md` |
+| `Research/.plans/` (plans and screening logs of `/lit`) | `subsub-plan-<slug>.md`, `subsub-screening-<slug>.md`, `subsub-screened-<slug>.ris` |
+| `Literature/smith2021.md` | `smith2021.md` |
+| Notes in `Syntheses/` and `Research/` | A name in lowercase with hyphens. A dated note is `YYYY-MM-DD-slug.md` |
+
+Names in the flat layout have no capitals, no accents and no underscores. The Notes pane and `/notes` show only Sub-Sub's files: the files whose name starts with `subsub-`, and the notes whose front matter has the property `subsub`. Figures that Sub-Sub cuts from a PDF go in the attachment folder of the vault (`attachmentFolderPath` in `.obsidian/app.json`), or in the root when the vault has none.
+
+Each Markdown file that Sub-Sub writes in a flat folder starts with front matter with three properties:
+
+- `type`: the type of the note, from the setting `noteTypes`.
+- `subsub`: the kind of note. The kinds are `literature-note`, `reading-note`, `synthesis`, `review`, `reading-list`, `comparison`, `digest`, `extraction-sheet`, `ai-statement` and `gaps`. Working files (the `subsub-` files) have kinds such as `tag-review` or `import-queue`.
+- `date`: the day Sub-Sub wrote the file, as YYYY-MM-DD.
+
+A literature note and a reading note also have `citekey`, `year` and `url` (the DOI link, or the Zotero link when there is no DOI). Sub-Sub does not write a new note without these properties.
+
+The setting `noteTypes` in `~/.config/subsub/config.json` gives the `type` of each kind. By default, `literature-note` and `reading-note` are `source`, and every other kind is `note`. Working files are always `note`. To use the types of your vault, add the kinds that you want to change. For example:
+
+```json
+"noteTypes": { "synthesis": "idea", "review": "idea" }
+```
+
+Each key must be one of the kinds above. Each value is a type on one line, without quotes.
+
+The `subsub-` files sort together. To hide them in an Obsidian Base, add this filter to the Base:
+
+```
+!file.name.startsWith("subsub-")
+```
+
+Sub-Sub does not change a note of yours without your Yes: the model cannot write over one, and to add to one, Sub-Sub shows you the change first. Sub-Sub does not write into the subfolders of the vault. See [How it works](/how-it-works/#flat-layout).

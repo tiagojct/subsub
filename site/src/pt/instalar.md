@@ -72,7 +72,7 @@ O instalador põe tudo em `~/.subsub` (no Windows, `.subsub` na sua pasta de uti
 - Instala o Node.js 22 em `~/.subsub/node`, se não tiver o Node.js ou se a sua versão for anterior à 22.19. Compara o ficheiro transferido com as somas de verificação (checksums) que o nodejs.org publica.
 - Instala o Sub-Sub (o pacote npm [@tiagojct/subsub](https://www.npmjs.com/package/@tiagojct/subsub)).
 - Acrescenta `~/.subsub/bin` ao seu PATH, para que o comando `subsub` funcione em novas janelas do terminal.
-- Inicia o `subsub init`, que faz algumas perguntas: o seu nome e uma linha sobre si, a língua, a pasta do Sub-Sub, a configuração (padrão, ou FMUP para a Faculdade de Medicina da Universidade do Porto), uma lista de etiquetas inicial, um endereço de email de contacto, uma chave da Brave Search para pesquisar na web (opcional), a verificação de referências (Starbuck), o registo de utilização do piloto (desligado por omissão) e os modelos. Prima Enter para aceitar cada valor por omissão. No fim, o instalador executa `subsub doctor` para verificar a configuração.
+- Inicia o `subsub init`, que faz algumas perguntas: o seu nome e uma linha sobre si, a língua, a pasta do Sub-Sub e a sua organização (em pastas ou plana), a configuração (padrão, ou FMUP para a Faculdade de Medicina da Universidade do Porto), uma lista de etiquetas inicial, um endereço de email de contacto, uma chave da Brave Search para pesquisar na web (opcional), a verificação de referências (Starbuck), o registo de utilização do piloto (desligado por omissão) e os modelos. Prima Enter para aceitar cada valor por omissão. No fim, o instalador executa `subsub doctor` para verificar a configuração.
 - Acrescenta um atalho do Sub-Sub (`subsub shortcut`): nas Aplicações, no macOS; no menu Iniciar e no ambiente de trabalho, no Windows; no menu de aplicações, no Linux. O atalho abre o Sub-Sub no navegador.
 - Abre o Sub-Sub no navegador.
 
@@ -103,9 +103,31 @@ Se já usa o [pi](https://pi.dev), também pode acrescentar o Sub-Sub ao pi: `pi
 
 - Um ficheiro de definições: `~/.config/subsub/config.json`.
 - As definições do servidor do Zotero: `~/.config/zotero-local-mcp/env` (a pasta do Sub-Sub, a lista de etiquetas, o endereço de email de contacto).
-- A pasta do Sub-Sub, por omissão `~/Documents/Sub-Sub`, ou `Sub-Sub` dentro do seu cofre (vault) do Obsidian. Dentro dela: `Inbox/`, `Literature/`, `Syntheses/`, `Research/` e `Zotero/`, com `Zotero tags.md` (uma lista de etiquetas inicial) e `Zotero agent.md` (os formatos das notas). Pode editar os dois ficheiros.
+- A pasta do Sub-Sub, por omissão `~/Documents/Sub-Sub`, ou `Sub-Sub` dentro do seu cofre (vault) do Obsidian. Dentro dela: `Inbox/`, `Literature/`, `Syntheses/`, `Research/` e `Zotero/`, com `Zotero tags.md` (uma lista de etiquetas inicial) e `Zotero agent.md` (os formatos das notas). Pode editar os dois ficheiros. Na organização plana, a pasta não tem subpastas, e os dois ficheiros são `subsub-tags.md` e `subsub-agent.md`, na raiz da pasta.
 
 O `subsub init` nunca substitui um ficheiro que já existe. Para alterar as suas definições mais tarde, escreva outra vez `subsub init`.
+
+## A organização plana
+
+Por omissão, o Sub-Sub guarda as notas em subpastas da pasta do Sub-Sub. Alguns cofres do Obsidian não têm pastas: cada nota está na raiz do cofre, e as suas propriedades (front matter) dizem o que a nota é. Para um cofre assim, use a organização plana. O Sub-Sub escreve então todos os ficheiros na raiz da pasta que indicar. Num cofre, não cria uma pasta `Sub-Sub`.
+
+1. Escreva `subsub init --layout flat`.
+2. Na pergunta "Sub-Sub folder (or an Obsidian vault)", escreva o caminho do seu cofre. Depois prima Return.
+3. Na pergunta "Layout", mantenha Flat. Prima Return.
+4. Responda às outras perguntas.
+5. Escreva `subsub doctor`. A linha "Sub-Sub folder" deve mostrar a sua pasta e "(flat layout)".
+
+Também pode escrever `subsub init` sem `--layout flat`. Nesse caso, selecione Flat na pergunta "Layout".
+
+Algumas regras:
+
+- O `subsub init` não usa a sua pasta pessoal como pasta plana.
+- O `subsub init` recusa a organização plana numa pasta que tenha uma subpasta com um nome do Sub-Sub: `Inbox`, `Literature`, `Syntheses`, `Research` ou `Zotero`.
+- O `subsub init` não converte uma pasta de uma organização para a outra. Quando escreve outra vez `subsub init`, uma pasta plana continua plana.
+- Se já usou o Sub-Sub noutra pasta, o `subsub init` pode mover para a pasta plana os ficheiros de definições, as notas de revisão de etiquetas, os alertas e a fila de importação. Dá-lhes nomes que começam por `subsub-`. Não move as suas notas. Mova-as manualmente.
+- Se uma pasta tiver ao mesmo tempo ficheiros de definições `subsub-` e subpastas do Sub-Sub, o `subsub doctor` mostra um aviso. O Sub-Sub usa então as subpastas. Mova ou remova uma das duas coisas.
+
+Para os nomes dos ficheiros, as propriedades de cada nota e a definição `noteTypes`, veja [A organização plana](/pt/guia/#a-organizacao-plana) no Guia.
 
 ## Verificação de referências (Starbuck)
 

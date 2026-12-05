@@ -169,7 +169,7 @@ O Sub-Sub não altera o texto do manuscrito. O Starbuck escreve um relatório HT
 
 ## A sua pasta do Sub-Sub
 
-O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito.
+O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omissão, esta pasta está na sua pasta Documentos. Se usa o Obsidian, o `subsub init` põe-na dentro do seu cofre (vault), e o Sub-Sub não mexe no resto do cofre. Há duas coisas que ficam noutro sítio: a revisão de um manuscrito (`/review`) fica ao lado do manuscrito, e um relatório do Starbuck fica numa pasta `_starbuck` ao lado do manuscrito. Na organização plana, o Sub-Sub não tem uma pasta própria: veja [A organização plana](#a-organizacao-plana).
 
 | Caminho | Conteúdo |
 |---|---|
@@ -182,3 +182,46 @@ O Sub-Sub guarda as notas e as definições numa só pasta, `Sub-Sub`. Por omiss
 | `Zotero/Literature alerts.md` | As pesquisas para os alertas semanais (opcional) |
 
 Antes da versão 0.9, os ficheiros de `Zotero/` estavam em `Systems/`, e a pasta podia ser um cofre inteiro. Escreva `subsub init` para os mudar de lugar. O `subsub init` só move os ficheiros que o Sub-Sub criou e nunca substitui um ficheiro.
+
+### A organização plana
+
+Se escolheu a organização plana no `subsub init` (veja [Instalar](/pt/instalar/#a-organizacao-plana)), o Sub-Sub escreve todos os ficheiros na raiz da pasta. Num cofre do Obsidian, a raiz é o próprio cofre. Os caminhos deste guia mudam assim:
+
+| Organização em pastas | Organização plana |
+|---|---|
+| `Zotero/Zotero tags.md` | `subsub-tags.md` |
+| `Zotero/Zotero agent.md` | `subsub-agent.md` |
+| `Zotero/Literature alerts.md` | `subsub-alerts.md` |
+| `Inbox/Zotero tag review 01.md` | `subsub-tag-review-01.md` |
+| `Inbox/Zotero import queue.md` | `subsub-import-queue.md` |
+| `Inbox/Zotero topic proposal.md` | `subsub-topic-proposal.md` |
+| Outros ficheiros de `Inbox/` (alertas, rascunhos de email, rascunhos do `/feedback`) | `subsub-` e o nome, por exemplo `subsub-alerts-YYYY-MM-DD.md` |
+| `Research/.plans/` (planos e registos de triagem do `/lit`) | `subsub-plan-<slug>.md`, `subsub-screening-<slug>.md`, `subsub-screened-<slug>.ris` |
+| `Literature/smith2021.md` | `smith2021.md` |
+| Notas de `Syntheses/` e de `Research/` | Um nome em minúsculas, com hífenes. Uma nota com data é `YYYY-MM-DD-slug.md` (ano, mês, dia) |
+
+Na organização plana, os nomes não têm maiúsculas, acentos nem traços baixos (_). O painel Notas e o `/notes` mostram apenas os ficheiros do Sub-Sub: os ficheiros cujo nome começa por `subsub-` e as notas cujas propriedades incluem `subsub`. As figuras que o Sub-Sub recorta de um PDF vão para a pasta de anexos do cofre (`attachmentFolderPath` em `.obsidian/app.json`), ou para a raiz quando o cofre não tem pasta de anexos.
+
+Cada ficheiro Markdown que o Sub-Sub escreve numa pasta plana começa com propriedades (front matter), entre as quais estas três:
+
+- `type`: o tipo da nota, da definição `noteTypes`.
+- `subsub`: o género de nota. Os géneros são `literature-note`, `reading-note`, `synthesis`, `review`, `reading-list`, `comparison`, `digest`, `extraction-sheet`, `ai-statement` e `gaps`. Os ficheiros de trabalho (os ficheiros `subsub-`) têm géneros como `tag-review` ou `import-queue`.
+- `date`: o dia em que o Sub-Sub escreveu o ficheiro, no formato YYYY-MM-DD.
+
+Uma nota de literatura e uma nota de leitura têm também `citekey`, `year` e `url` (a ligação do DOI, ou a ligação do Zotero quando não há DOI). O Sub-Sub não escreve uma nota nova sem estas propriedades.
+
+A definição `noteTypes`, em `~/.config/subsub/config.json`, dá o `type` de cada género. Por omissão, `literature-note` e `reading-note` são `source`, e todos os outros géneros são `note`. Os ficheiros de trabalho são sempre `note`. Para usar os tipos do seu cofre, acrescente os géneros que quer mudar. Por exemplo:
+
+```json
+"noteTypes": { "synthesis": "idea", "review": "idea" }
+```
+
+Cada chave tem de ser um dos géneros acima. Cada valor é um tipo numa só linha, sem aspas.
+
+Os ficheiros `subsub-` ficam juntos na lista. Para os esconder numa Base do Obsidian, acrescente este filtro à Base:
+
+```
+!file.name.startsWith("subsub-")
+```
+
+O Sub-Sub não altera uma nota sua sem o seu Sim: o modelo não pode escrever por cima dela e, para lhe acrescentar texto, o Sub-Sub mostra-lhe primeiro a alteração. O Sub-Sub não escreve nas subpastas do cofre. Veja [Como funciona](/pt/como-funciona/#flat-layout).

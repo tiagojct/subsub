@@ -38,11 +38,13 @@ Ficheiros e definições:
 - O ficheiro de definições `~/.config/subsub/config.json`, ou o ficheiro indicado em `SUBSUB_CONFIG`.
 - A pasta `~/.subsub/agent`, ou a pasta indicada em `SUBSUB_AGENT_DIR`. A variável `SUBSUB_UV` também se mantém.
 - Estas chaves no ficheiro de definições: `userName`, `about`, `language`, `setup`, `serverDir`, `envFile`, `vault`, `models`, `defaultMode`, `vaultContext`, `sharedRules`, `startTimeout`, `uvPath`, `look`, `quotes`, `themes`, `themesLibrarian`, `costLimit`.
+- A partir da 1.4.0, a chave `noteTypes` e os géneros de nota que ela associa a um tipo: `literature-note`, `reading-note`, `synthesis`, `review`, `reading-list`, `comparison`, `digest`, `extraction-sheet`, `ai-statement`, `gaps`.
 
-Pastas na sua pasta do Sub-Sub. As duas organizações funcionam e as duas se mantêm:
+Pastas na sua pasta do Sub-Sub. As três organizações funcionam e mantêm-se todas:
 
 - Com maiúsculas: `Sub-Sub/`, `Inbox/`, `Zotero tags.md`, `Zotero agent.md`, `Literature alerts.md`.
 - Em minúsculas: `sub-sub/`, `inbox/`, `zotero-tags.md`, `zotero-agent.md`, `literature-alerts.md`.
+- Plana, a partir da 1.4.0: sem subpastas. Na raiz: `subsub-tags.md`, `subsub-agent.md`, `subsub-alerts.md`, ficheiros de trabalho com nomes que começam por `subsub-` e notas com nomes simples (a citekey, ou `YYYY-MM-DD-slug`). Cada nota nova tem as propriedades `type`, `subsub` e `date`.
 
 Ferramentas:
 

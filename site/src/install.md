@@ -71,7 +71,7 @@ The installer puts everything in `~/.subsub` (on Windows, `.subsub` in your user
 - It installs Node.js 22 in `~/.subsub/node`, if your Node.js is missing or older than 22.19. It checks the download against the checksums that nodejs.org publishes.
 - It installs Sub-Sub (the npm package [@tiagojct/subsub](https://www.npmjs.com/package/@tiagojct/subsub)).
 - It adds `~/.subsub/bin` to your PATH, so that the `subsub` command works in new terminal windows.
-- It starts `subsub init`, which asks a few questions: your name and one line about you, the language, the Sub-Sub folder, the set-up (standard, or FMUP for the Faculty of Medicine in Porto), a starter tag list, a contact email, a Brave Search key for web search (optional), reference checks (Starbuck), the usage log for the pilot (off by default) and the models. Press Enter to accept each default. At the end, the installer runs `subsub doctor` to check the set-up.
+- It starts `subsub init`, which asks a few questions: your name and one line about you, the language, the Sub-Sub folder and its layout (folders or flat), the set-up (standard, or FMUP for the Faculty of Medicine in Porto), a starter tag list, a contact email, a Brave Search key for web search (optional), reference checks (Starbuck), the usage log for the pilot (off by default) and the models. Press Enter to accept each default. At the end, the installer runs `subsub doctor` to check the set-up.
 - It adds a Sub-Sub shortcut (`subsub shortcut`): in Applications on macOS, in the Start menu and on the desktop on Windows, in the applications menu on Linux. The shortcut opens Sub-Sub in your browser.
 - It opens Sub-Sub in your browser.
 
@@ -102,9 +102,31 @@ If you already use [pi](https://pi.dev), you can also add Sub-Sub to pi: `pi ins
 
 - A settings file: `~/.config/subsub/config.json`.
 - The Zotero server settings: `~/.config/zotero-local-mcp/env` (the Sub-Sub folder, the tag list, the contact email).
-- The Sub-Sub folder, by default `~/Documents/Sub-Sub`, or `Sub-Sub` inside your Obsidian vault. In it: `Inbox/`, `Literature/`, `Syntheses/`, `Research/`, and `Zotero/` with `Zotero tags.md` (a starter tag list) and `Zotero agent.md` (the note formats). You can edit both files.
+- The Sub-Sub folder, by default `~/Documents/Sub-Sub`, or `Sub-Sub` inside your Obsidian vault. In it: `Inbox/`, `Literature/`, `Syntheses/`, `Research/`, and `Zotero/` with `Zotero tags.md` (a starter tag list) and `Zotero agent.md` (the note formats). You can edit both files. In the flat layout, the folder has no subfolders, and the two files are `subsub-tags.md` and `subsub-agent.md` in its root.
 
 `subsub init` never replaces a file that exists. To change your settings later, type `subsub init` again.
+
+## The flat layout
+
+By default, Sub-Sub keeps its notes in subfolders of the Sub-Sub folder. Some Obsidian vaults have no folders: each note is in the root of the vault, and its front matter says what it is. For a vault like this, use the flat layout. Sub-Sub then writes all its files in the root of the folder that you give. In a vault, it does not make a `Sub-Sub` folder.
+
+1. Type `subsub init --layout flat`.
+2. At the question "Sub-Sub folder (or an Obsidian vault)", type the path of your vault. Then press Return.
+3. At the question "Layout", keep Flat. Press Return.
+4. Answer the other questions.
+5. Type `subsub doctor`. The line "Sub-Sub folder" must show your folder and "(flat layout)".
+
+You can also type `subsub init` without `--layout flat`. Then select Flat at the question "Layout".
+
+Some rules:
+
+- `subsub init` does not use your home folder as a flat folder.
+- `subsub init` refuses the flat layout for a folder that has a subfolder with a Sub-Sub name: `Inbox`, `Literature`, `Syntheses`, `Research` or `Zotero`.
+- `subsub init` does not convert a folder from one layout to the other. When you type `subsub init` again, a flat folder stays flat.
+- If you used Sub-Sub before in another folder, `subsub init` can move your settings files, tag review notes, alerts and import queue into the flat folder. It gives them names that start with `subsub-`. It does not move your notes. Move them yourself.
+- If a folder has both `subsub-` settings files and Sub-Sub subfolders, `subsub doctor` shows a warning. Sub-Sub then uses the subfolders. Move or remove one of the two.
+
+For the file names, the front matter of each note and the `noteTypes` setting, see [The flat layout](/guide/#the-flat-layout) in the Guide.
 
 ## Reference checks (Starbuck)
 

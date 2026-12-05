@@ -2,6 +2,20 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
+## 1.4.0 (TODO: release date)
+
+Adds a third layout for the Sub-Sub folder, flat, for an Obsidian vault without folders. The Stability page adds the flat layout, its file names and the `noteTypes` setting; nothing on it is removed or renamed. Sub-Sub runs the Zotero server 0.10.0, which uses the same flat names.
+
+- `subsub init`: a new question, Layout (Folders or Flat), and the option `--layout folders|flat`. Flat puts everything in the root of the folder; the root of an Obsidian vault stays the root, with no `Sub-Sub` folder in it. `subsub init` refuses flat for the home folder and for a folder that has a subfolder named like one of Sub-Sub's (`Inbox`, `Literature`, `Syntheses`, `Research`, `Zotero`). It does not convert a folder from one layout to the other.
+- Names in a flat folder: the settings files are `subsub-tags.md`, `subsub-agent.md` and `subsub-alerts.md`. The working files (tag reviews, the import queue, alerts, copy requests, `/feedback` drafts, and the plans, screening logs and RIS files of `/lit`) also start with `subsub-`. Notes keep plain names: the citekey for literature and reading notes, `YYYY-MM-DD-slug` for dated notes. Names are lowercase with hyphens, without accents or underscores.
+- Front matter: every new note in a flat folder has `type`, `subsub` (the kind of note) and `date`; a literature or reading note also has `citekey`, `year` and `url`. Sub-Sub refuses a new note without them and says what is missing.
+- The new setting `noteTypes` maps each kind of note to a `type`, for example `{"synthesis": "idea"}`. By default, literature and reading notes are `source` and every other kind is `note`. Working files are always `note`.
+- Write gate in a flat folder: Sub-Sub may create a new file and change its own files (a `subsub-` name, or a `subsub` kind in the front matter). The model cannot write over a note of yours; an edit of one shows its lines as a preview and runs only after you select Yes. Writes into subfolders are refused, except images in the vault's attachment folder (`attachmentFolderPath` in `.obsidian/app.json`), where figures cut from PDFs go. An export of notes goes to a folder outside the vault. The gate is on when `subsub-agent.md` or `subsub-tags.md` is in the root.
+- The Notes pane and `/notes` list only Sub-Sub's files in a flat folder: the `subsub-` files and the notes with a `subsub` property. A `[[link]]` opens the file of that name in the root.
+- `subsub doctor` shows a flat folder with "(flat layout)", and warns when a folder has both `subsub-` settings files and Sub-Sub subfolders.
+- In an Obsidian Base, the filter `!file.name.startsWith("subsub-")` hides the settings and working files.
+- Install, Guide, How it works and Stability pages, in English and Portuguese, describe the flat layout.
+
 ## 1.3.1 (2026-12-04)
 
 - Sub-Sub builds with pi 1.6 and later. In pi 1.6, the Markdown component of the terminal returns a list that cannot be changed, and three places in Sub-Sub expected a list that can. Sub-Sub still needs pi 1.5, so nothing changes for you; the weekly test against the latest pi passes again.

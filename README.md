@@ -78,6 +78,8 @@ subsub doctor
 
 `subsub init` asks a few questions. Press Enter to accept the default. It creates the Sub-Sub folder (`~/Documents/Sub-Sub`, or a `Sub-Sub` folder inside your Obsidian vault) with `Inbox/`, `Literature/`, `Syntheses/`, `Research/` and `Zotero/`, a starter tag list (`Zotero/Zotero tags.md`) and the note formats (`Zotero/Zotero agent.md`). `subsub doctor` checks the set-up; each line marked FIX says what to do.
 
+For an Obsidian vault without folders, `subsub init --layout flat` (or Flat at the question Layout) puts everything in the root of the folder; a vault root stays the root. The settings files are `subsub-tags.md`, `subsub-agent.md` and `subsub-alerts.md`, and the working files (tag reviews, the import queue, alerts, copy requests, the plans and screening logs of `/lit`) also have names that start with `subsub-`. Notes keep plain names: the citekey for literature and reading notes, `YYYY-MM-DD-slug` for dated notes. Each new note gets `type`, `subsub` (the kind of note) and `date` in its front matter; the `noteTypes` setting maps kinds to types. Sub-Sub does not change a note of yours without your Yes, and does not write into the vault's subfolders. In an Obsidian Base, the filter `!file.name.startsWith("subsub-")` hides the settings and working files. See [The flat layout](https://subsub.tiagojacinto.eu/guide/#the-flat-layout).
+
 If you already use pi, you can add Sub-Sub to it: `pi install npm:@tiagojct/subsub`. Sub-Sub then adds its tools and keeps pi's tools and the tools of your other extensions.
 
 Sub-Sub runs its Zotero server, [zotero-local-mcp](https://github.com/tiagojct/zotero-local-mcp), from PyPI with uv.
@@ -170,7 +172,7 @@ In both modes:
 | `/check-library` | Check the whole library: duplicates, retracted or corrected works, files without a parent item. One report, then one preview to tag retracted works `_retracted` |
 | `/import-queue [path]` | Import the references in the import queue note |
 | `/ai-statement [uses]` | A draft statement on the use of AI for a manuscript, with the Sub-Sub version, its DOI and your models |
-| `/feedback [what happened]` | A draft bug report in `Inbox/`, with versions, `subsub doctor` and the last error, and without your folders, emails or keys. You post it on GitHub; Sub-Sub sends nothing |
+| `/feedback [what happened]` | A draft bug report in `Inbox/` (in the flat layout, `subsub-<date>-feedback.md` in the root), with versions, `subsub doctor` and the last error, and without your folders, emails or keys. You post it on GitHub; Sub-Sub sends nothing |
 
 In the Researcher only:
 
@@ -213,6 +215,7 @@ subsub review apply 13-31
 | `addons` | `["starbuck"]` adds reference checks | `[]` |
 | `usageLog` | `true` keeps the pilot's usage log on this computer (`subsub usage`) | off |
 | `costLimit` | US dollars for one conversation, for example `2`. At 80% Sub-Sub says so; from the limit on, it asks before each new request to the model. A running answer is not stopped. The browser view then shows the cost next to the model | none |
+| `noteTypes` | In the flat layout, the `type` of each kind of note, for example `{"synthesis": "idea"}` | `literature-note` and `reading-note`: `source`; every other kind: `note` |
 | `serverDir` | A local copy of zotero-local-mcp, for development | the PyPI release |
 | `starbuckDir` | A local copy of Starbuck, for development | the pinned release |
 | `look`, `quotes`, `themes` | The terminal look (header, footer, approval screen, tool lines), the Moby-Dick quotations, and the terminal colours (`subsub-glauca`, `subsub-try-works`, or `false` for your pi theme). `themes` can be `{"researcher": "...", "librarian": "..."}`: the Librarian uses `subsub-try-works` unless you say otherwise | on, on, `subsub-glauca` |
@@ -247,7 +250,7 @@ Yes, for reading. The library search covers your own library and the group libra
 
 ## Report a problem
 
-Start with `subsub doctor` and the [Help page](https://subsub.tiagojacinto.eu/help/). If the problem continues, type `/feedback` and what happened, or select Report a problem in the browser. Sub-Sub writes a draft report in `Inbox/`. Read the draft, add what you expected, then post it as an issue on [GitHub](https://github.com/tiagojct/subsub/issues).
+Start with `subsub doctor` and the [Help page](https://subsub.tiagojacinto.eu/help/). If the problem continues, type `/feedback` and what happened, or select Report a problem in the browser. Sub-Sub writes a draft report in `Inbox/`, or in the root of the folder in the flat layout. Read the draft, add what you expected, then post it as an issue on [GitHub](https://github.com/tiagojct/subsub/issues).
 
 ## Stability
 
