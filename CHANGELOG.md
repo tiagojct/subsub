@@ -2,7 +2,7 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
-## 1.4.0 (TODO: release date)
+## 1.4.0 (2026-12-05)
 
 Adds a third layout for the Sub-Sub folder, flat, for an Obsidian vault without folders. The Stability page adds the flat layout, its file names and the `noteTypes` setting; nothing on it is removed or renamed. Sub-Sub runs the Zotero server 0.10.0, which uses the same flat names.
 
