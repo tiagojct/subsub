@@ -4,4 +4,4 @@ Sub-Sub: a research assistant that works from your own Zotero library, in the br
 
 - e2e tests: `npm run test:e2e` (looks for sibling `../../tools/zotero-local-mcp` and `../starbuck` automatically; `ZLM_DIR` and `STARBUCK_DIR` override).
 
-Metadata: workspace.yml. Shared rules: ~/Agents, loaded by each tool.
+Shared rules: ~/Agents, loaded by each tool.
