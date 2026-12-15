@@ -72,6 +72,7 @@ These can change in any release. The documents mark them.
 
 - The tool prefix `verify_` and the add-on Starbuck.
 - The settings keys `addons`, `starbuckDir` and `usageLog`.
+- The browser view's References pane and Judge settings, and Starbuck's settings file `~/.config/starbuck/config.json` (or `STARBUCK_CONFIG`) with its `judge` key and the `STARBUCK_JUDGE_*` environment variables.
 
 ## pi
 

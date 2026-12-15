@@ -73,6 +73,7 @@ Estes elementos podem mudar em qualquer versão. A documentação assinala-os.
 
 - O prefixo `verify_` e o complemento Starbuck.
 - As chaves de definições `addons`, `starbuckDir` e `usageLog`.
+- O painel Referências da vista no navegador e as Definições do juiz, e o ficheiro de definições do Starbuck `~/.config/starbuck/config.json` (ou `STARBUCK_CONFIG`) com a chave `judge` e as variáveis de ambiente `STARBUCK_JUDGE_*`.
 
 ## pi
 

@@ -11,6 +11,7 @@ lead: O Sub-Sub corre no seu computador. A sua biblioteca fica no Zotero. Escolh
 
 - A sua biblioteca do Zotero. O Sub-Sub lê-a e altera-a apenas através da API local do Zotero, no seu computador (127.0.0.1). Nunca usa a sua conta zotero.org.
 - As suas notas, a sua lista de etiquetas, as suas definições e as suas conversas (`~/.subsub/agent/sessions`). Apagar uma conversa na vista no navegador move-a para `~/.subsub/trash`; não a elimina.
+- As definições do juiz para o apoio das afirmações (`~/.config/starbuck/config.json`), que só podem ser lidas por si e são partilhadas com o Starbuck.
 - O registo de alterações (`~/.local/share/zotero-local-mcp`), que o `/undo` usa.
 
 O Sub-Sub não envia dados de utilização, estatísticas nem relatórios de erros para lado nenhum. Também desliga o relatório de instalação do pi, o programa em que se baseia.
@@ -21,7 +22,7 @@ Para o piloto, pode ligar um registo de utilização (`subsub init`, Usage log).
 
 ## O que vai para o fornecedor do modelo
 
-O modelo de IA corre no fornecedor que escolher. Recebe as suas mensagens e o que as ferramentas lhe devolvem: títulos, autores, resumos, etiquetas e partes de um texto completo quando pede uma nota sobre ele ou o lê com o `/read`. Quando verifica afirmações com `/verify <file> claims`, recebe também as frases do seu manuscrito que citam e as passagens das fontes. Escolha um fornecedor cujos termos sirvam o seu material. Para trabalho confidencial, use um serviço de modelos institucional ou um modelo local (veja [Modelos](/pt/modelos/)). Os níveis gratuitos têm os seus próprios termos: fora da União Europeia, do Reino Unido e da Suíça, a Google pode usar os pedidos enviados com uma chave gratuita para melhorar os seus produtos, e os fornecedores de alguns modelos gratuitos do OpenRouter podem guardar os pedidos.
+O modelo de IA corre no fornecedor que escolher. Recebe as suas mensagens e o que as ferramentas lhe devolvem: títulos, autores, resumos, etiquetas e partes de um texto completo quando pede uma nota sobre ele ou o lê com o `/read`. Quando verifica o apoio das afirmações (`/verify <file> claims`, ou Verificar o apoio das afirmações no painel Referências), o modelo juiz recebe também as frases do seu manuscrito que citam e as passagens das fontes. O juiz pode ser o mesmo fornecedor ou outro endpoint que guarde nas Definições do juiz; a chave vai apenas para esse endpoint. Escolha um fornecedor cujos termos sirvam o seu material. Para trabalho confidencial, use um serviço de modelos institucional ou um modelo local (veja [Modelos](/pt/modelos/)). Os níveis gratuitos têm os seus próprios termos: fora da União Europeia, do Reino Unido e da Suíça, a Google pode usar os pedidos enviados com uma chave gratuita para melhorar os seus produtos, e os fornecedores de alguns modelos gratuitos do OpenRouter podem guardar os pedidos.
 
 ## O que vai para outros serviços
 
@@ -48,8 +49,8 @@ O Sub-Sub não envia emails. O `/request-copy` escreve um rascunho na sua pasta 
 ## Para um encarregado de proteção de dados
 
 - Responsável pelo tratamento: a pessoa que usa o Sub-Sub. O Sub-Sub é um programa no computador dessa pessoa, não um serviço; o seu autor não recebe dados.
-- Subcontratantes: o fornecedor do modelo que o utilizador escolhe, nos termos desse fornecedor (veja [Para onde vão os seus dados](/pt/modelos/#para-onde-vao-os-seus-dados)), e os serviços bibliográficos da tabela acima.
-- Dados enviados ao fornecedor do modelo: as mensagens do utilizador e o que as ferramentas devolvem (registos bibliográficos, resumos, etiquetas, passagens de textos completos, passagens do manuscrito do utilizador quando verifica afirmações). O Sub-Sub não se destina a dados de doentes, nem os procura.
+- Subcontratantes: o fornecedor do modelo que o utilizador escolhe, nos termos desse fornecedor (veja [Para onde vão os seus dados](/pt/modelos/#para-onde-vao-os-seus-dados)), o endpoint do juiz que o utilizador escolher para o apoio das afirmações, e os serviços bibliográficos da tabela acima.
+- Dados enviados ao fornecedor do modelo: as mensagens do utilizador e o que as ferramentas devolvem (registos bibliográficos, resumos, etiquetas, passagens de textos completos, passagens do manuscrito do utilizador quando verifica afirmações, enviadas ao fornecedor do modelo ou ao endpoint do juiz que indicar). O Sub-Sub não se destina a dados de doentes, nem os procura.
 - Localização: a Mistral trata os dados na União Europeia; os outros fornecedores sobretudo nos Estados Unidos ou noutros países. Para material que tem de ficar na UE, use a Mistral, um serviço de modelos da instituição ou um modelo local.
 - Conservação: o Sub-Sub guarda as conversas, as notas e o registo de alterações apenas no computador do utilizador. Uma conversa apagada na vista no navegador passa para `~/.subsub/trash` e fica lá até o utilizador apagar o ficheiro. A conservação no fornecedor do modelo segue os termos deste.
 - Registos: nenhum é enviado. O registo de utilização do piloto está desligado, a menos que o utilizador o ligue, fica no computador e não contém conteúdo.
@@ -69,4 +70,5 @@ O Sub-Sub não envia emails. O `/request-copy` escreve um rascunho na sua pasta 
 - A vista no navegador é um pequeno servidor no seu próprio computador. Só escuta em 127.0.0.1, por isso outros computadores não lhe conseguem aceder. O endereço que a abre contém uma chave aleatória; outros sites não conseguem ler a página nem responder a uma aprovação. Desliga-se sozinha 10 minutos depois de fechar a página.
 - Uma chave de API que guarde na vista no navegador fica no seu computador, no mesmo ficheiro que o `/login` usa (`~/.subsub/agent/auth.json`, que só pode ser lido por si). Só é enviada a esse fornecedor.
 - Outro fornecedor que fale a API da OpenAI (o servidor da sua instituição, ou um servidor local) fica guardado em `~/.subsub/agent/models.json`, que só pode ser lido por si, com o endereço e a chave. As suas mensagens vão então para esse servidor. Um servidor noutro computador tem de usar https.
+- As definições do juiz no painel Referências ficam guardadas em `~/.config/starbuck/config.json` (que só pode ser lido por si) e são partilhadas com o Starbuck. A chave é enviada apenas para o endpoint que guardar. Um servidor noutro computador tem de usar https; http só é aceite neste computador.
 - O comando `subsub` não liga servidores MCP de um ficheiro `mcp.json`, por isso nenhum outro servidor MCP recebe o conteúdo da sua biblioteca. Dentro do pi simples, os seus servidores MCP continuam ligados, e o Sub-Sub bloqueia uma segunda cópia do seu próprio servidor do Zotero, que alteraria a biblioteca sem pré-visualização.

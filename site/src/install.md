@@ -82,9 +82,9 @@ You can read the installers before you run them: [install.sh](/install.sh) and [
 If your institution manages your computer, give this section to its IT service.
 
 - What it installs: Node.js 22 and uv (open source), and the npm package @tiagojct/subsub, all in the user's folder (`~/.subsub`, or `.subsub` in the user folder on Windows). No administrator rights, no system service, no change to system settings. [What the installer does](#what-the-installer-does).
-- What runs: a Node.js process (Sub-Sub) and two Python processes started by uv (the Zotero servers), and a third (Starbuck) when reference checks are on, only while Sub-Sub is open. The browser view is a local web server on 127.0.0.1 only, with a random key in its address; it stops 10 minutes after the page is closed. Zotero's local connection is on 127.0.0.1 port 23119.
+- What runs: a Node.js process (Sub-Sub) and two Python processes started by uv (the Zotero servers), a third (Starbuck) while reference checks are on, and during a reference check from the browser view. The browser view is a local web server on 127.0.0.1 only, with a random key in its address; it stops 10 minutes after the page is closed. Zotero's local connection is on 127.0.0.1 port 23119.
 - Downloads at install and update: subsub.tiagojacinto.eu, nodejs.org, astral.sh, registry.npmjs.org, pypi.org and files.pythonhosted.org.
-- Connections during use: the model provider the user chooses (for example opencode.ai, api.mistral.ai, generativelanguage.googleapis.com), and the bibliographic services eutils.ncbi.nlm.nih.gov, www.ebi.ac.uk, api.openalex.org, api.crossref.org, api.unpaywall.org, doi.org, openlibrary.org and api.zotero.org (blank item templates, no account). To identify files without a parent item: www.googleapis.com (Google Books), archive.org and www.wikidata.org, and api.search.brave.com when the user saved a Brave Search key. With reference checks on, Starbuck also contacts api.datacite.org, export.arxiv.org, the cited web pages, and archive.org for pages that are gone. Open-access PDFs come from the publishers' and repositories' own sites. The [Privacy](/privacy/) page lists what each service receives.
+- Connections during use: the model provider the user chooses (for example opencode.ai, api.mistral.ai, generativelanguage.googleapis.com), and the bibliographic services eutils.ncbi.nlm.nih.gov, www.ebi.ac.uk, api.openalex.org, api.crossref.org, api.unpaywall.org, doi.org, openlibrary.org and api.zotero.org (blank item templates, no account). To identify files without a parent item: www.googleapis.com (Google Books), archive.org and www.wikidata.org, and api.search.brave.com when the user saved a Brave Search key. With reference checks on, Starbuck also contacts api.datacite.org, export.arxiv.org, the cited web pages, and archive.org for pages that are gone. For claim support, the judge endpoint that the user sets in Judge settings (a server on another computer uses https). Open-access PDFs come from the publishers' and repositories' own sites. The [Privacy](/privacy/) page lists what each service receives.
 - Nothing is sent to the author of Sub-Sub. There is no telemetry.
 - Source code: [github.com/tiagojct/subsub]({{ site.repo }}), MIT licence. Each version is archived on Zenodo (doi:[{{ site.doi }}](https://doi.org/{{ site.doi }})).
 
@@ -137,6 +137,8 @@ Starbuck is an add-on that checks the references of a manuscript. It is off by d
 
 Sub-Sub downloads Starbuck with uv the first time. Then type `subsub doctor`: the line Starbuck must show ok. Sub-Sub then has `/verify`. See the [Guide](/guide/#check-references). Starbuck also works without Sub-Sub; its site is [starbuck.tiagojacinto.eu](https://starbuck.tiagojacinto.eu).
 
+In the browser view, select References to run Starbuck on a manuscript without a chat turn. The pane shows the results and opens the HTML report. For claim support, select Judge settings: an OpenAI-compatible endpoint, a model and an optional API key, saved in `~/.config/starbuck/config.json`, readable only by you, and shared with Starbuck. A remote server must use https.
+
 ## Update
 
 Type the install command again. Or, if you installed with npm, type `npm install -g @tiagojct/subsub`.
@@ -146,6 +148,6 @@ Type the install command again. Or, if you installed with npm, type `npm install
 1. Type `subsub shortcut --remove`. This removes the shortcut from Applications, the Start menu or the applications menu, and from the desktop.
 2. Delete the folder `~/.subsub`. This also deletes your conversations (and the ones in `~/.subsub/trash`) and the saved API keys.
 3. Remove the line that starts with `export PATH` and names `.subsub` from `~/.zshrc`, `~/.bashrc` or `~/.profile`. (On Windows: remove the two `.subsub` entries from your user PATH.)
-4. If you do not want the settings any more, delete `~/.config/subsub` and `~/.config/zotero-local-mcp`. The journal of changes, which `/undo` uses, is in `~/.local/share/zotero-local-mcp`.
+4. If you do not want the settings any more, delete `~/.config/subsub`, `~/.config/zotero-local-mcp` and `~/.config/starbuck` (judge settings). The journal of changes, which `/undo` uses, is in `~/.local/share/zotero-local-mcp`.
 
 Your Zotero library and your notes do not change.

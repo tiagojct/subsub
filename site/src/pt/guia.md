@@ -23,6 +23,7 @@ Mais no navegador:
 
 - Biblioteca: escreva na caixa de pesquisa no topo do painel da esquerda para encontrar itens no Zotero. No modo Investigador, cada resultado tem Ler (`/read`) e Nota (`/lit-note`). Cada resultado tem também uma ligação que abre o item no Zotero. O botão Nota de literatura põe o cursor nesta caixa de pesquisa.
 - Notas: selecione Notas no topo para ver as notas da sua pasta do Sub-Sub, das mais recentes para as mais antigas. Selecione uma nota para a ler ao lado da conversa. Os caminhos de notas nas respostas, as `[[ligações]]` e o botão Abrir de um ficheiro escrito também abrem a nota aí. Abrir na aplicação abre-a no Obsidian ou no seu editor de Markdown.
+- Referências: selecione Referências no topo para verificar um manuscrito com o Starbuck sem uma mensagem na conversa. Veja [Verificar referências](#verificar-referencias).
 - Comandos: depois de escrever um comando e um espaço, a caixa mostra o que o comando precisa, por exemplo `<citekey or title words>`.
 - Conversas: aponte para uma conversa na lista para lhe mudar o nome ou a apagar. Não pode apagar a conversa aberta. Apagar move o ficheiro para `~/.subsub/trash`, para que o possa recuperar. Exportar guarda a conversa aberta num ficheiro Markdown, na pasta de transferências, com as ferramentas que o Sub-Sub usou e os resultados.
 
@@ -135,6 +136,10 @@ Para os comandos de cada modo, veja [Modos e comandos](/pt/perfis/).
 ## Verificar referências
 
 A verificação de referências usa o Starbuck, um complemento. Está desligado por omissão. Para o ligar, responda On à pergunta "Reference checks (Starbuck)" no `subsub init` (ou escreva `subsub init --starbuck on`). No navegador, use o interruptor "Verificação de referências (Starbuck)" no painel da esquerda. O Sub-Sub reinicia.
+
+Na vista no navegador, selecione Referências no topo. Escolha um manuscrito da pasta de trabalho ou da sua pasta do Sub-Sub, ou escreva o seu caminho (Word, LaTeX, Markdown ou Quarto), e selecione Verificar referências. O Sub-Sub corre o Starbuck no ficheiro e lista as referências que falharam ou precisam de atenção, as citações sem entrada, as entradas não citadas, as frases sem citação e os avisos. Abrir relatório abre o relatório HTML em `_starbuck`. A verificação não altera o manuscrito.
+
+Para o apoio das afirmações no navegador, selecione Definições do juiz no painel Referências e indique um endpoint compatível com OpenAI (alojado ou local, como o Ollama), um modelo e, se necessário, uma chave da API. O Sub-Sub guarda-os em `~/.config/starbuck/config.json`, que só pode ser lido por si, e partilha-os com o Starbuck. `STARBUCK_JUDGE_URL`, `STARBUCK_JUDGE_MODEL` e `STARBUCK_JUDGE_KEY` têm precedência. Use https para um servidor noutro computador. Depois selecione Verificar o apoio das afirmações antes de Verificar referências.
 
 1. Escreva `/verify <ficheiro>`, por exemplo `/verify draft.qmd`. O Starbuck lê Word (`.docx`), LaTeX (`.tex`), Markdown e Quarto. No Word, as citações inseridas com o Zotero, o Mendeley, o EndNote ou o Citavi são lidas diretamente.
 2. O Starbuck verifica cada obra citada: se existe, se corresponde à citação e se continua válida (retratações, correções). Um "Check" com "not found by search" quer dizer "não confirmado", e não "errado": livros, teses, relatórios, arquivos e obras em português faltam muitas vezes no Crossref e no PubMed.

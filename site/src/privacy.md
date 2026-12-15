@@ -10,6 +10,7 @@ lead: Sub-Sub runs on your computer. Your library stays in Zotero. You choose th
 
 - Your Zotero library. Sub-Sub reads and changes it only through Zotero's local API on your computer (127.0.0.1). It never uses your zotero.org account.
 - Your notes, your tag list, your settings and your conversations (`~/.subsub/agent/sessions`). Delete in the browser view moves a conversation to `~/.subsub/trash`; it does not erase it.
+- Judge settings for claim support (`~/.config/starbuck/config.json`), readable only by you and shared with Starbuck.
 - The journal of changes (`~/.local/share/zotero-local-mcp`), which `/undo` uses.
 
 Sub-Sub sends no usage data, statistics or crash reports anywhere. It also turns off the install report of pi, the program it is built on.
@@ -20,7 +21,7 @@ For the pilot, you can turn on a usage log (`subsub init`, Usage log). It stays 
 
 ## What goes to the model provider
 
-The AI model runs at the provider you choose. It receives your messages and what the tools return to it: titles, authors, abstracts, tags, and parts of a full text when you ask for a note on it or read it with `/read`. When you check claims with `/verify <file> claims`, it also receives the citing sentences of your manuscript and the passages of the sources. Choose a provider whose terms suit your material. For confidential work, use an institutional model service or a local model (see [Models](/models/)). Free tiers have their own terms: outside the European Union, the United Kingdom and Switzerland, Google may use prompts sent with a free key to improve its products, and the providers of some free models on OpenRouter may keep prompts.
+The AI model runs at the provider you choose. It receives your messages and what the tools return to it: titles, authors, abstracts, tags, and parts of a full text when you ask for a note on it or read it with `/read`. When you check claim support (`/verify <file> claims`, or Check claim support in the References pane), the judge model receives the citing sentences of your manuscript and the passages of the sources. The judge may be the same provider or another endpoint that you save in Judge settings; its key goes only to that endpoint. Choose a provider whose terms suit your material. For confidential work, use an institutional model service or a local model (see [Models](/models/)). Free tiers have their own terms: outside the European Union, the United Kingdom and Switzerland, Google may use prompts sent with a free key to improve its products, and the providers of some free models on OpenRouter may keep prompts.
 
 ## What goes to other services
 
@@ -47,8 +48,8 @@ Sub-Sub sends no email. `/request-copy` writes a draft in your Sub-Sub folder; y
 ## For a data-protection officer
 
 - Controller: the person who uses Sub-Sub. Sub-Sub is software on their computer, not a service; its author receives no data.
-- Processors: the model provider the user chooses, under that provider's terms (see [Where your data goes](/models/#where-your-data-goes)), and the bibliographic services in the table above.
-- Data sent to the model provider: the user's messages, and what the tools return (bibliographic records, abstracts, tags, passages of full texts, passages of the user's manuscript when they check claims). Sub-Sub is not meant for patient data, and it does not look for it.
+- Processors: the model provider the user chooses, under that provider's terms (see [Where your data goes](/models/#where-your-data-goes)), the judge endpoint that the user chooses for claim support, and the bibliographic services in the table above.
+- Data sent to the model provider: the user's messages, and what the tools return (bibliographic records, abstracts, tags, passages of full texts, passages of the user's manuscript when they check claims, to the model provider or to the judge endpoint they set). Sub-Sub is not meant for patient data, and it does not look for it.
 - Location: Mistral processes in the European Union; the other providers mostly in the United States or elsewhere. For material that must stay in the EU, use Mistral, an institutional model service, or a local model.
 - Retention: Sub-Sub keeps conversations, notes and the change journal on the user's computer only. A conversation deleted in the browser view moves to `~/.subsub/trash` and stays there until the user deletes the file. Retention at the model provider follows its terms.
 - Logs: none sent. The pilot usage log is off unless the user turns it on, stays on the computer and holds no content.
@@ -68,4 +69,5 @@ Sub-Sub sends no email. `/request-copy` writes a draft in your Sub-Sub folder; y
 - The browser view is a small server on your own computer. It listens only on 127.0.0.1, so other computers cannot reach it. The address that opens it contains a random key; other websites cannot read the page or answer an approval. It stops by itself 10 minutes after you close the page.
 - An API key that you save in the browser view is stored on your computer, in the same file as `/login` uses (`~/.subsub/agent/auth.json`, readable only by you). It is sent only to that provider.
 - Another provider that speaks the OpenAI API (your institution's server, or a local one) is saved in `~/.subsub/agent/models.json`, readable only by you, with its address and key. Your messages then go to that server. A server on another computer must use https.
+- Judge settings from the References pane are saved in `~/.config/starbuck/config.json` (readable only by you) and shared with Starbuck. The key is sent only to the endpoint you save. A server on another computer must use https; http is accepted only on this computer.
 - The `subsub` command does not connect MCP servers from an `mcp.json` file, so no other MCP server gets your library content. Inside plain pi, your MCP servers stay connected, and Sub-Sub blocks a second copy of its own Zotero server, which would change the library without a preview.

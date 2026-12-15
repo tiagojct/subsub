@@ -22,6 +22,7 @@ More in the browser:
 
 - Library: type in the search box at the top of the left panel to find items in Zotero. In the Researcher, each result has Read (`/read`) and Note (`/lit-note`). Each result also has a link that opens the item in Zotero. The Literature note button puts the cursor in this search box.
 - Notes: select Notes at the top to see the notes in your Sub-Sub folder, newest first. Select a note to read it next to the conversation. Note paths in replies, `[[links]]` and the Open button on a written file also open the note there. Open in app opens it in Obsidian or your Markdown editor.
+- References: select References at the top to check a manuscript with Starbuck without a chat turn. See [Check references](#check-references).
 - Commands: after you type a command and a space, the box shows what the command needs, for example `<citekey or title words>`.
 - Conversations: point to a conversation in the list to rename it or delete it. You cannot delete the open conversation. Delete moves the file to `~/.subsub/trash`, so you can get it back. Export saves the open conversation as a Markdown file in your downloads folder, with the tools that Sub-Sub used and their results.
 
@@ -135,6 +136,10 @@ For the commands of each mode, see [Modes and commands](/profiles/).
 ## Check references
 
 Reference checks use Starbuck, an add-on. It is off by default. To turn it on, answer On to the question "Reference checks (Starbuck)" in `subsub init` (or type `subsub init --starbuck on`). In the browser, use the switch "Reference checks (Starbuck)" in the panel on the left. Sub-Sub restarts.
+
+In the browser view, select References at the top. Choose a manuscript from the working folder or your Sub-Sub folder, or type its path (Word, LaTeX, Markdown or Quarto), and select Check references. Sub-Sub runs Starbuck on the file and lists the references that failed or need attention, citations without an entry, entries not cited, sentences without a citation, and warnings. Open report opens the HTML report in `_starbuck`. The check does not change the manuscript.
+
+For claim support in the browser, select Judge settings in the References pane and enter an OpenAI-compatible endpoint (hosted or local, such as Ollama), a model and an optional API key. Sub-Sub saves them in `~/.config/starbuck/config.json`, readable only by you, and shares them with Starbuck. `STARBUCK_JUDGE_URL`, `STARBUCK_JUDGE_MODEL` and `STARBUCK_JUDGE_KEY` take precedence. Use https for a server on another computer. Then select Check claim support before Check references.
 
 1. Type `/verify <file>`, for example `/verify draft.qmd`. Starbuck reads Word (`.docx`), LaTeX (`.tex`), Markdown and Quarto. In Word, citations inserted with Zotero, Mendeley, EndNote or Citavi are read directly.
 2. Starbuck checks each cited work: does it exist, does it match the citation, and does it still stand (retractions, corrections). A Check with "not found by search" means "not confirmed", not "wrong": books, theses, reports, archives and works in Portuguese are often missing from Crossref and PubMed.

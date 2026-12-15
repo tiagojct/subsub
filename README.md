@@ -107,6 +107,7 @@ For a first session, follow the [Guide](https://subsub.tiagojacinto.eu/guide/).
 
 - A library search. Each result can start `/read` or `/lit-note`.
 - A notes pane, which shows the notes of your Sub-Sub folder. Note paths and `[[links]]` in replies open there.
+- A references pane, which runs Starbuck on a manuscript and shows the results without a chat turn.
 - Item checkboxes on an import of two items or more, so you can clear any item before you select Yes.
 - Argument hints for the commands.
 - Rename, delete (to `~/.subsub/trash`) and export for conversations.
@@ -235,6 +236,10 @@ Sub-Sub finds open-access copies through Unpaywall and Europe PMC. For other pap
 [Starbuck](https://github.com/tiagojct/starbuck) is an optional add-on. It checks that each cited work exists, that its title, first author and year match the citation, and that it was not retracted or corrected. On request, it also checks whether the source supports the sentence that cites it; Sub-Sub's model judges, and Starbuck checks that every quoted passage is in the source.
 
 Turn it on in `subsub init`, with the switch in the browser view, or with `"addons": ["starbuck"]` in the settings. Then `subsub doctor` must show Starbuck ok. Starbuck writes its report in a `_starbuck` folder next to the manuscript.
+
+In the browser view, select References to check a manuscript without a chat turn. Choose a file in the working folder or the Sub-Sub folder (Word, LaTeX, Markdown or Quarto), or type its path, and select Check references. The pane lists references that failed or need attention, citations without an entry, entries not cited, sentences without a citation and warnings, and Open report opens the HTML report in `_starbuck`.
+
+For claim support, select Judge settings in the References pane and enter an OpenAI-compatible endpoint (hosted or local, such as Ollama), a model and an optional API key. Sub-Sub saves them in `~/.config/starbuck/config.json`, readable only by you (`STARBUCK_CONFIG` changes the path), and shares them with Starbuck's CLI and web view. `STARBUCK_JUDGE_URL`, `STARBUCK_JUDGE_MODEL` and `STARBUCK_JUDGE_KEY` in the environment or env file take precedence and lock the dialog. A server on another computer must use https; http is accepted only on this computer.
 
 ## FAQ
 

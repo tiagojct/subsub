@@ -83,9 +83,9 @@ Pode ler os instaladores antes de os executar: [install.sh](/install.sh) e [inst
 Se a sua instituição gere o seu computador, entregue esta secção ao serviço de informática.
 
 - O que instala: o Node.js 22 e o uv (código aberto) e o pacote npm @tiagojct/subsub, tudo na pasta do utilizador (`~/.subsub`, ou `.subsub` na pasta do utilizador no Windows). Não precisa de direitos de administrador, não cria serviços do sistema e não altera definições do sistema. [O que o instalador faz](#o-que-o-instalador-faz).
-- O que corre: um processo Node.js (o Sub-Sub) e dois processos Python iniciados pelo uv (os servidores do Zotero), e um terceiro (o Starbuck) quando a verificação de referências está ligada, apenas enquanto o Sub-Sub está aberto. A vista no navegador é um servidor web local, apenas em 127.0.0.1, com uma chave aleatória no endereço; para 10 minutos depois de a página ser fechada. A ligação local do Zotero usa 127.0.0.1, porta 23119.
+- O que corre: um processo Node.js (o Sub-Sub) e dois processos Python iniciados pelo uv (os servidores do Zotero), um terceiro (o Starbuck) enquanto a verificação de referências está ligada, e durante uma verificação de referências a partir da vista no navegador. A vista no navegador é um servidor web local, apenas em 127.0.0.1, com uma chave aleatória no endereço; para 10 minutos depois de a página ser fechada. A ligação local do Zotero usa 127.0.0.1, porta 23119.
 - Transferências na instalação e nas atualizações: subsub.tiagojacinto.eu, nodejs.org, astral.sh, registry.npmjs.org, pypi.org e files.pythonhosted.org.
-- Ligações durante o uso: o fornecedor do modelo que o utilizador escolhe (por exemplo opencode.ai, api.mistral.ai, generativelanguage.googleapis.com) e os serviços bibliográficos eutils.ncbi.nlm.nih.gov, www.ebi.ac.uk, api.openalex.org, api.crossref.org, api.unpaywall.org, doi.org, openlibrary.org e api.zotero.org (modelos de itens em branco, sem conta). Para identificar ficheiros sem item principal: www.googleapis.com (Google Books), archive.org e www.wikidata.org, e api.search.brave.com quando o utilizador guardou uma chave da Brave Search. Com a verificação de referências ligada, o Starbuck contacta também api.datacite.org, export.arxiv.org, as páginas web citadas e archive.org para as páginas que já não existem. Os PDF em acesso aberto vêm dos sites das próprias editoras e repositórios. A página [Privacidade](/pt/privacidade/) indica o que cada serviço recebe.
+- Ligações durante o uso: o fornecedor do modelo que o utilizador escolhe (por exemplo opencode.ai, api.mistral.ai, generativelanguage.googleapis.com) e os serviços bibliográficos eutils.ncbi.nlm.nih.gov, www.ebi.ac.uk, api.openalex.org, api.crossref.org, api.unpaywall.org, doi.org, openlibrary.org e api.zotero.org (modelos de itens em branco, sem conta). Para identificar ficheiros sem item principal: www.googleapis.com (Google Books), archive.org e www.wikidata.org, e api.search.brave.com quando o utilizador guardou uma chave da Brave Search. Com a verificação de referências ligada, o Starbuck contacta também api.datacite.org, export.arxiv.org, as páginas web citadas e archive.org para as páginas que já não existem. Para o apoio das afirmações, o endpoint do juiz que o utilizador definir nas Definições do juiz (um servidor noutro computador usa https). Os PDF em acesso aberto vêm dos sites das próprias editoras e repositórios. A página [Privacidade](/pt/privacidade/) indica o que cada serviço recebe.
 - Nada é enviado ao autor do Sub-Sub. Não há telemetria.
 - Código-fonte: [github.com/tiagojct/subsub]({{ site.repo }}), licença MIT. Cada versão fica arquivada no Zenodo (doi:[{{ site.doi }}](https://doi.org/{{ site.doi }})).
 
@@ -138,6 +138,8 @@ O Starbuck é um complemento que verifica as referências de um manuscrito. Est�
 
 O Sub-Sub transfere o Starbuck com o uv na primeira vez. Depois escreva `subsub doctor`: a linha Starbuck deve mostrar ok. O Sub-Sub passa então a ter o `/verify`. Veja o [Guia](/pt/guia/#verificar-referencias). O Starbuck também funciona sem o Sub-Sub; o site dele é [starbuck.tiagojacinto.eu](https://starbuck.tiagojacinto.eu/pt/).
 
+Na vista no navegador, selecione Referências para correr o Starbuck num manuscrito sem uma mensagem na conversa. O painel mostra os resultados e abre o relatório HTML. Para o apoio das afirmações, selecione Definições do juiz: um endpoint compatível com OpenAI, um modelo e, se necessário, uma chave da API, guardados em `~/.config/starbuck/config.json`, que só pode ser lido por si, e partilhados com o Starbuck. Um servidor remoto tem de usar https.
+
 ## Atualizar
 
 Escreva outra vez o comando de instalação. Ou, se instalou com o npm, escreva `npm install -g @tiagojct/subsub`.
@@ -147,6 +149,6 @@ Escreva outra vez o comando de instalação. Ou, se instalou com o npm, escreva 
 1. Escreva `subsub shortcut --remove`. Este comando remove o atalho das Aplicações, do menu Iniciar ou do menu de aplicações, e do ambiente de trabalho.
 2. Apague a pasta `~/.subsub`. Isto também apaga as suas conversas (incluindo as de `~/.subsub/trash`) e as chaves de API guardadas.
 3. Remova a linha que começa por `export PATH` e contém `.subsub` de `~/.zshrc`, `~/.bashrc` ou `~/.profile`. (No Windows, remova as duas entradas `.subsub` do PATH do seu utilizador.)
-4. Se já não quiser as definições, apague `~/.config/subsub` e `~/.config/zotero-local-mcp`. O registo de alterações, que o `/undo` usa, está em `~/.local/share/zotero-local-mcp`.
+4. Se já não quiser as definições, apague `~/.config/subsub`, `~/.config/zotero-local-mcp` e `~/.config/starbuck` (definições do juiz). O registo de alterações, que o `/undo` usa, está em `~/.local/share/zotero-local-mcp`.
 
 A sua biblioteca do Zotero e as suas notas não mudam.
