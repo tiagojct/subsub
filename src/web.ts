@@ -14,14 +14,16 @@
  *   stops by itself, so a shortcut can start it without a terminal.
  */
 
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, appendFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, appendFileSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize, relative, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { agentDirFor, chooseCwd, PACKAGE_DIR, packageVersion } from "./cli.ts";
-import { configPath, loadConfig, RECOMMENDED_MODELS, readConfigFile, saveConfig, type SubsubConfig, uiLanguage, withStarbuck } from "./config.ts";
+import { configPath, loadConfig, parseEnvFile, RECOMMENDED_MODELS, readConfigFile, saveConfig, starbuckCommand, type SubsubConfig, uiLanguage, withStarbuck } from "./config.ts";
 import { modelsAfterLogin } from "./init.ts";
 import { KEY_PROVIDERS, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, saveCustomProvider } from "./providers.ts";
@@ -127,6 +129,127 @@ function decode(s: string): string | undefined {
 		return decodeURIComponent(s);
 	} catch {
 		return undefined;
+	}
+}
+
+/** Manuscript files that the reference check panel offers and accepts. */
+const MANUSCRIPT_TYPES = new Set([".qmd", ".md", ".markdown", ".rmd", ".docx", ".tex", ".ltx", ".txt"]);
+
+/** How to run Starbuck's CLI check on a manuscript: the same uv source as its MCP server. */
+export function starbuckCheckCommand(
+	cfg: Pick<SubsubConfig, "starbuckDir" | "uvPath">,
+	env: NodeJS.ProcessEnv,
+	file: string,
+	claims = false,
+): { command: string; args: string[] } {
+	const base = starbuckCommand(cfg, env);
+	const args = [...base.args.slice(0, -1), "starbuck", "check", file, "--quiet"];
+	if (claims) args.push("--claims");
+	return { command: base.command, args };
+}
+
+/** Starbuck's settings from the environment and Sub-Sub's env file (the process value wins). */
+export function starbuckAppEnv(cfg: Pick<SubsubConfig, "envFile">, processEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	const file = cfg.envFile ? parseEnvFile(cfg.envFile) : {};
+	const out: Record<string, string> = {};
+	for (const key of [
+		"STARBUCK_EMAIL", "ZOTERO_CONTACT_EMAIL", "NCBI_API_KEY", "OPENALEX_API_KEY", "STARBUCK_ZOTERO_DIR",
+		"STARBUCK_CACHE_DIR", "STARBUCK_JUDGE_URL", "STARBUCK_JUDGE_MODEL", "STARBUCK_JUDGE_KEY", "STARBUCK_JUDGE_PARALLEL",
+		"STARBUCK_JUDGE2_URL", "STARBUCK_JUDGE2_MODEL", "STARBUCK_JUDGE2_KEY",
+	]) {
+		const value = processEnv[key] || file[key];
+		if (value) out[key] = value;
+	}
+	return out;
+}
+
+export function starbuckJudgeConfigured(cfg: Pick<SubsubConfig, "envFile">, processEnv: NodeJS.ProcessEnv = process.env): boolean {
+	const env = starbuckAppEnv(cfg, processEnv);
+	return Boolean(env.STARBUCK_JUDGE_URL && env.STARBUCK_JUDGE_MODEL);
+}
+
+/** Where a Starbuck check writes its JSON and HTML report next to a manuscript. */
+export function reportFiles(file: string): { json: string; html: string } {
+	const stem = basename(file).replace(/\.[^.]+$/, "");
+	const dir = join(dirname(file), "_starbuck");
+	return { json: join(dir, `${stem}-references.json`), html: join(dir, `${stem}-references.html`) };
+}
+
+export interface ManuscriptFile {
+	path: string;
+	name: string;
+	rel: string;
+	modified: number;
+}
+
+/** Manuscripts under the working folder and the Sub-Sub folder, newest first (hidden folders and _starbuck left out). */
+export function listManuscriptFiles(cwd: string, vault?: string, envFile?: string, max = 80): ManuscriptFile[] {
+	const roots = vault && vault !== cwd ? [cwd, vault] : [cwd];
+	const found = new Map<string, ManuscriptFile>();
+	const skip = new Set([".git", "node_modules", "_starbuck", "dist", "build", ".venv", "__pycache__"]);
+	const walk = (root: string, dir: string, depth: number): void => {
+		let entries: Dirent[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const e of entries) {
+			if (e.name.startsWith(".") || skip.has(e.name)) continue;
+			const full = join(dir, e.name);
+			if (e.isDirectory()) {
+				if (depth < 3) walk(root, full, depth + 1);
+				continue;
+			}
+			if (!MANUSCRIPT_TYPES.has(extname(e.name).toLowerCase())) continue;
+			const safe = allowedFile(full, cwd, vault, envFile);
+			if (!safe || found.has(safe)) continue;
+			try {
+				const st = statSync(safe);
+				if (!st.isFile()) continue;
+				const rel = relative(root, safe) || e.name;
+				found.set(safe, { path: safe, name: e.name, rel, modified: st.mtimeMs });
+			} catch {
+				/* gone while scanning */
+			}
+		}
+	};
+	for (const root of roots) walk(root, root, 0);
+	return [...found.values()].sort((a, b) => b.modified - a.modified).slice(0, max);
+}
+
+export async function runStarbuckCheck(
+	cfg: Pick<SubsubConfig, "starbuckDir" | "uvPath" | "envFile">,
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	file: string,
+	claims = false,
+	onSpawn?: (child: ChildProcess) => void,
+): Promise<{ ok: true; report: Record<string, any>; report_html: boolean; exit: number } | { ok: false; status: number; error: string }> {
+	const { json: jsonPath, html: htmlPath } = reportFiles(file);
+	rmSync(jsonPath, { force: true });
+	rmSync(htmlPath, { force: true });
+	const { command, args } = starbuckCheckCommand(cfg, env, file, claims);
+	const childEnv = { ...env, ...starbuckAppEnv(cfg, env) };
+	const { code, stdout, stderr } = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+		const child = spawn(command, args, { cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+		onSpawn?.(child);
+		let out = "";
+		let err = "";
+		child.stdout?.on("data", (d) => { if (out.length < 20_000) out += String(d); });
+		child.stderr?.on("data", (d) => { if (err.length < 20_000) err += String(d); });
+		child.on("error", reject);
+		child.on("close", (exit) => resolve({ code: exit ?? 1, stdout: out, stderr: err }));
+	});
+	if (!existsSync(jsonPath)) {
+		const message = (stderr || stdout).trim().slice(-1500) || `Starbuck stopped with exit code ${code}.`;
+		return { ok: false, status: code === 2 ? 400 : 500, error: message };
+	}
+	try {
+		const report = JSON.parse(readFileSync(jsonPath, "utf8")) as Record<string, any>;
+		return { ok: true, report, report_html: existsSync(htmlPath), exit: code };
+	} catch (err) {
+		return { ok: false, status: 500, error: `The Starbuck report could not be read: ${(err as Error).message}` };
 	}
 }
 
@@ -272,6 +395,8 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 	let restarting = false;
 	let switching = false; // a restart for a new model, add-on or key is under way
 	let lastSession: string | undefined;
+	let referenceBusy = false;
+	let referenceChild: ChildProcess | null = null;
 
 	/** The mode to start pi in: the one on screen, else the --librarian flag. A session's own mode still wins. */
 	function modeArgs(): string[] {
@@ -592,6 +717,48 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					if (statSync(file).size > 20_000_000) return send(res, 413, { error: "too large to show" });
 					return streamFile(file, res, { ...common, "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
 				}
+				case "GET /api/references":
+					return send(res, 200, {
+						files: listManuscriptFiles(cwd, cfg.vault, cfg.envFile),
+						claims: starbuckJudgeConfigured(cfg, env),
+					});
+				case "POST /api/references/check": {
+					if (referenceBusy) return send(res, 409, { error: "busy" });
+					const body = await readJson(req);
+					const target = allowedFile(String(body.path ?? ""), cwd, cfg.vault, cfg.envFile);
+					if (!target) return send(res, 404, { error: "not found in the working folder or Sub-Sub folder" });
+					if (!MANUSCRIPT_TYPES.has(extname(target).toLowerCase())) {
+						return send(res, 415, { error: "not a manuscript (Word, LaTeX, Markdown or Quarto)" });
+					}
+					const claims = body.claims === true;
+					if (claims && !starbuckJudgeConfigured(cfg, env)) {
+						return send(res, 400, { error: "No language model is configured for claim support. Set STARBUCK_JUDGE_URL and STARBUCK_JUDGE_MODEL, or turn off claim support." });
+					}
+					referenceBusy = true;
+					try {
+						const result = await runStarbuckCheck(cfg, env, cwd, target, claims, (child) => { referenceChild = child; });
+						if (!result.ok) return send(res, result.status, { error: result.error });
+						return send(res, 200, {
+							ok: true,
+							manuscript: { name: basename(target), path: target },
+							report: result.report,
+							report_html: result.report_html,
+							exit: result.exit,
+						});
+					} finally {
+						referenceBusy = false;
+						referenceChild = null;
+					}
+				}
+				case "POST /api/references/open": {
+					const body = await readJson(req);
+					const target = allowedFile(String(body.path ?? ""), cwd, cfg.vault, cfg.envFile);
+					if (!target) return send(res, 404, { error: "not found in the working folder or Sub-Sub folder" });
+					const html = reportFiles(target).html;
+					if (!existsSync(html)) return send(res, 404, { error: "No HTML report yet. Run the check first." });
+					openExternal(html);
+					return send(res, 200, { ok: true });
+				}
 				case "GET /api/library": {
 					// 200 characters; the page cuts its query the same way (searchLibrary in web/app.js) to know the answer is its own.
 					const q = [...(url.searchParams.get("q") ?? "").replace(/\s+/g, " ").trim()].slice(0, 200).join("").trim();
@@ -666,6 +833,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 		closing = true;
 		clearInterval(idleTimer);
 		clearInterval(keepAlive);
+		referenceChild?.kill();
 		for (const c of clients) c.end();
 		clients.clear();
 		await agent.stop();

@@ -449,10 +449,29 @@ let noteShown = null; // the note on screen, or null for the list
 let noteDir = ""; // while a note is rendered: its folder, for the images next to it
 let notesList = [];
 
+function syncPaneLayout() {
+	document.querySelector(".app").classList.toggle("note-open", !$("note-pane").hidden || !$("refs-pane").hidden);
+}
+
 function showPane(open) {
+	if (open) {
+		$("refs-pane").hidden = true;
+		$("refs-btn")?.setAttribute("aria-expanded", "false");
+	}
 	$("note-pane").hidden = !open;
-	document.querySelector(".app").classList.toggle("note-open", open);
 	$("notes-btn").setAttribute("aria-expanded", String(open));
+	syncPaneLayout();
+}
+
+function showRefsPane(open) {
+	if (open) {
+		$("note-pane").hidden = true;
+		$("notes-btn").setAttribute("aria-expanded", "false");
+	}
+	$("refs-pane").hidden = !open;
+	$("refs-btn").setAttribute("aria-expanded", String(open));
+	syncPaneLayout();
+	if (open) loadRefsFiles();
 }
 
 function renderNoteList() {
@@ -547,6 +566,176 @@ async function openNote(path) {
 	$("note-read").hidden = false;
 	$("note-body").scrollTop = 0;
 	showPane(true);
+}
+
+// ---------------------------------------------------------------- reference check pane
+
+let refsBusy = false;
+
+async function loadRefsFiles() {
+	try {
+		const data = await api("/api/references");
+		const list = $("refs-files");
+		list.replaceChildren();
+		for (const f of data.files ?? []) {
+			list.append(el("option", { value: f.path, label: f.rel }));
+		}
+		$("refs-claims-row").hidden = !data.claims;
+		if (!data.claims) $("refs-claims").checked = false;
+	} catch (err) {
+		note(err.message, "warning");
+	}
+}
+
+function refsVerdict(v) {
+	return ({ fail: "verdictFail", error: "verdictError", warn: "verdictWarn", note: "verdictNote", pass: "verdictPass" }[v] ?? "verdictNote");
+}
+
+function refsOrder(v) {
+	return ({ fail: 0, error: 1, warn: 2, note: 3, pass: 4 }[v] ?? 9);
+}
+
+function refsIdentifierLinks(ref) {
+	const out = [];
+	if (!ref) return out;
+	if (ref.doi) out.push(el("a", { href: `https://doi.org/${encodeURI(ref.doi)}`, target: "_blank", rel: "noopener noreferrer", text: `doi:${ref.doi}` }));
+	if (ref.pmid) out.push(el("a", { href: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(ref.pmid)}/`, target: "_blank", rel: "noopener noreferrer", text: `PMID ${ref.pmid}` }));
+	if (ref.arxiv) out.push(el("a", { href: `https://arxiv.org/abs/${encodeURI(ref.arxiv)}`, target: "_blank", rel: "noopener noreferrer", text: `arXiv:${ref.arxiv}` }));
+	if (ref.isbn) out.push(el("span", { text: `ISBN ${ref.isbn}` }));
+	if (!out.length && ref.url) out.push(el("a", { href: ref.url, target: "_blank", rel: "noopener noreferrer", text: "link" }));
+	return out;
+}
+
+function refsItem(r) {
+	const item = el("article", { class: `refs-item verdict-${r.verdict}` });
+	const head = el("div", { class: "refs-item-head" },
+		el("span", { class: "refs-key", text: r.key }),
+		el("span", { class: "refs-verdict", text: t(refsVerdict(r.verdict)) }));
+	item.append(head);
+	if (r.label) item.append(el("p", { class: "refs-label", text: r.label }));
+	const findings = (r.findings ?? []).filter((f) => f.level !== "note");
+	if (findings.length) {
+		const ul = el("ul", { class: "refs-findings" });
+		for (const f of findings) ul.append(el("li", { text: f.message }));
+		item.append(ul);
+	}
+	for (const f of (r.findings ?? []).filter((x) => x.level === "note")) {
+		item.append(el("p", { class: "refs-findings", text: `${t("verdictNote")}: ${f.message}` }));
+	}
+	const links = refsIdentifierLinks(r.reference);
+	if (links.length) {
+		const p = el("p", { class: "refs-findings" });
+		links.forEach((x, i) => { if (i) p.append(" · "); p.append(x); });
+		item.append(p);
+	}
+	for (const c of (r.cited_in ?? []).slice(0, 2)) {
+		const q = el("p", { class: "refs-quote" });
+		q.append(el("span", { class: "refs-key", text: `${t("lineLabel", { n: c.line })}: ` }));
+		q.append(c.sentence || "");
+		item.append(q);
+	}
+	return item;
+}
+
+function renderRefsResult(data) {
+	const report = data.report ?? {};
+	const summary = report.summary ?? {};
+	const box = $("refs-result");
+	box.replaceChildren();
+	const refs = (report.references ?? []).slice().sort((a, b) => refsOrder(a.verdict) - refsOrder(b.verdict));
+	const title = el("div", { class: "refs-meta" }, el("strong", { text: data.manuscript?.name || "" }));
+	box.append(title);
+	if (data.report_html) {
+		const open = el("button", {
+			type: "button", class: "secondary small", text: t("openReport"),
+			onclick: () => api("/api/references/open", { path: data.manuscript.path }).catch((err) => note(err.message, "warning")),
+		});
+		box.append(el("div", { class: "refs-actions" }, open));
+	}
+	box.append(el("p", { class: "refs-meta", text: t("referencesChecked", { n: summary.references_checked ?? 0 }) }));
+	const counts = el("ul", { class: "refs-summary" });
+	for (const key of ["fail", "error", "warn", "note", "pass"]) {
+		counts.append(el("li", {}, el("span", { class: "n", text: String(summary[key] ?? 0) }), " ", t(refsVerdict(key))));
+	}
+	box.append(counts);
+	const run = report.claims_run;
+	if (run?.run) {
+		const v = run.verdicts ?? {};
+		box.append(el("p", {
+			class: "refs-meta",
+			text: `${t("claimSupport")}: ${v.supported ?? 0} ${t("claimSupported")}, ${v.partly_supported ?? 0} ${t("claimPartly")}, ${v.not_supported ?? 0} ${t("claimNotSupported")}, ${v.cannot_assess ?? 0} ${t("claimCannotAssess")}.`,
+		}));
+	}
+	const attention = refs.filter((r) => ["fail", "error", "warn"].includes(r.verdict));
+	const notes = refs.filter((r) => r.verdict === "note");
+	const passed = refs.filter((r) => r.verdict === "pass");
+	if (attention.length) {
+		const section = el("section", { class: "refs-section" }, el("h3", { text: `${t("needsAttention")} (${attention.length})` }));
+		for (const r of attention) section.append(refsItem(r));
+		box.append(section);
+	} else if ((summary.references_checked ?? 0) > 0) {
+		box.append(el("p", { class: "refs-meta", text: t("noProblems") }));
+	}
+	if (notes.length) {
+		const section = el("section", { class: "refs-section" }, el("h3", { text: `${t("notes")} (${notes.length})` }));
+		for (const r of notes) section.append(refsItem(r));
+		box.append(section);
+	}
+	if (passed.length) {
+		const details = el("details", { class: "refs-details" }, el("summary", { text: t("allReferences", { n: passed.length }) }));
+		for (const r of passed) details.append(refsItem(r));
+		box.append(details);
+	}
+	if (report.missing?.length) {
+		const section = el("section", { class: "refs-section" }, el("h3", { text: t("missingEntries") }));
+		for (const m of report.missing) section.append(el("p", { class: "refs-meta", text: `${m.key} (${m.lines.join(", ")})` }));
+		box.append(section);
+	}
+	if (report.uncited?.length) {
+		const section = el("section", { class: "refs-section" }, el("h3", { text: t("notCited") }));
+		section.append(el("p", { class: "refs-meta", text: report.uncited.join(", ") }));
+		box.append(section);
+	}
+	if (report.uncited_sentences?.length) {
+		const total = summary.uncited_sentences ?? report.uncited_sentences.length;
+		const details = el("details", { class: "refs-details" }, el("summary", { text: t("uncitedSentences", { n: total }) }));
+		for (const s of report.uncited_sentences) details.append(el("p", { class: "refs-meta", text: `${t("lineLabel", { n: s.line })}: ${s.sentence}` }));
+		box.append(details);
+	}
+	if (report.warnings?.length) {
+		const details = el("details", { class: "refs-details" }, el("summary", { text: t("warningsHeading", { n: report.warnings.length }) }));
+		for (const w of report.warnings) details.append(el("p", { class: "refs-meta", text: w }));
+		box.append(details);
+	}
+}
+
+async function runRefsCheck(event) {
+	event.preventDefault();
+	if (refsBusy) return;
+	const path = $("refs-path").value.trim();
+	const errBox = $("refs-error");
+	const status = $("refs-status");
+	errBox.hidden = true;
+	if (!path) {
+		errBox.textContent = t("chooseManuscript");
+		errBox.hidden = false;
+		return;
+	}
+	refsBusy = true;
+	$("refs-run").disabled = true;
+	status.textContent = t("checkingReferences");
+	try {
+		const data = await api("/api/references/check", { path, claims: $("refs-claims").checked });
+		renderRefsResult(data);
+	} catch (err) {
+		$("refs-result").replaceChildren();
+		errBox.textContent = err.message;
+		errBox.hidden = false;
+	} finally {
+		refsBusy = false;
+		$("refs-run").disabled = false;
+		status.textContent = "";
+	}
 }
 
 let loadedSessions = [];
@@ -1733,6 +1922,12 @@ $("library-search").addEventListener("input", searchLibrary);
 $("notes-btn").addEventListener("click", () => ($("note-pane").hidden ? showNoteList() : showPane(false)));
 $("note-back").addEventListener("click", showNoteList);
 $("note-close").addEventListener("click", () => showPane(false));
+$("refs-btn").addEventListener("click", () => ($("refs-pane").hidden ? showRefsPane(true) : showRefsPane(false)));
+$("refs-close").addEventListener("click", () => showRefsPane(false));
+$("refs-form").addEventListener("submit", runRefsCheck);
+$("refs-pane").addEventListener("keydown", (e) => {
+	if (e.key === "Escape") showRefsPane(false);
+});
 // Reading mode for notes: larger type and wider spacing, remembered on this computer.
 function setReading(on) {
 	$("note-pane").classList.toggle("reading", on);

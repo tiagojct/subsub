@@ -2257,6 +2257,48 @@ test("web: the request rules (host, key, cookie, origin, JSON) and the static fi
 	rmSync(root, { recursive: true, force: true });
 });
 
+test("web: reference check panel finds manuscripts, builds the command and merges the judge environment", async () => {
+	const web = await import("../src/web.ts");
+	const root = mkdtempSync(join(tmpdir(), "subsub-refs-"));
+	const cwd = join(root, "work");
+	const vault = join(root, "vault");
+	mkdirSync(join(cwd, "_starbuck"), { recursive: true });
+	mkdirSync(join(cwd, ".hidden"), { recursive: true });
+	mkdirSync(join(cwd, "sub"), { recursive: true });
+	mkdirSync(join(vault, "Literature"), { recursive: true });
+	writeFileSync(join(cwd, "paper.qmd"), "x");
+	writeFileSync(join(cwd, "sub", "chapter.tex"), "x");
+	writeFileSync(join(cwd, "refs.bib"), "x");
+	writeFileSync(join(cwd, "_starbuck", "old.qmd"), "x");
+	writeFileSync(join(cwd, ".hidden", "secret.tex"), "x");
+	writeFileSync(join(vault, "Literature", "note.md"), "x");
+	const earlier = new Date(Date.now() - 60_000);
+	utimesSync(join(cwd, "paper.qmd"), earlier, earlier);
+	const files = web.listManuscriptFiles(cwd, vault, undefined);
+	assert.deepEqual(files.map((f: { name: string }) => f.name).sort(), ["chapter.tex", "note.md", "paper.qmd"]);
+	assert.ok(files.every((f: { path: string }) => f.path.startsWith(cwd) || f.path.startsWith(vault)));
+	assert.equal(files.at(-1)!.name, "paper.qmd", "newest first");
+	assert.equal(web.reportFiles(join(cwd, "paper.qmd")).json, join(cwd, "_starbuck", "paper-references.json"));
+	assert.equal(web.reportFiles(join(cwd, "paper.qmd")).html, join(cwd, "_starbuck", "paper-references.html"));
+
+	const pinned = web.starbuckCheckCommand({ starbuckDir: join(root, "missing"), uvPath: join(root, "no-uv") }, {}, join(cwd, "paper.qmd"), true);
+	assert.deepEqual(pinned.args, ["tool", "run", "--quiet", "--from", STARBUCK_SOURCE, "starbuck", "check", join(cwd, "paper.qmd"), "--quiet", "--claims"]);
+	const sb = join(root, "starbuck");
+	mkdirSync(sb);
+	writeFileSync(join(sb, "pyproject.toml"), "[project]\nname = \"starbuck\"\n");
+	const local = web.starbuckCheckCommand({ starbuckDir: sb, uvPath: join(root, "no-uv") }, {}, join(cwd, "paper.qmd"));
+	assert.deepEqual(local.args, ["run", "--quiet", "--directory", sb, "starbuck", "check", join(cwd, "paper.qmd"), "--quiet"]);
+
+	const envFile = join(root, "env");
+	writeFileSync(envFile, "STARBUCK_EMAIL=file@example.org\nSTARBUCK_JUDGE_URL=https://judge.test/v1\nSTARBUCK_JUDGE_MODEL=m\n");
+	const cfg = { envFile, starbuckDir: sb, uvPath: join(root, "no-uv") };
+	assert.equal(web.starbuckJudgeConfigured(cfg, {}), true);
+	assert.equal(web.starbuckJudgeConfigured({ envFile: undefined }, {}), false);
+	assert.equal(web.starbuckAppEnv(cfg, { STARBUCK_EMAIL: "process@example.org" }).STARBUCK_EMAIL, "process@example.org");
+	assert.equal(web.starbuckAppEnv(cfg, {}).STARBUCK_EMAIL, "file@example.org");
+	rmSync(root, { recursive: true, force: true });
+});
+
 test("shortcut: macOS app, Linux .desktop and Windows script quote paths safely", async () => {
 	const { desktopEntry, macPlist, macScript, planFor, windowsScript } = await import("../src/shortcut.ts");
 	const p = { ...planFor({ HOME: "/Users/ana" }, "darwin"), node: "/Users/ana/.subsub/node/bin/node", bin: "/Users/ana/it's here/bin/subsub.js" };
