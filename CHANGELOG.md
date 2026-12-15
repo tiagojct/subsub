@@ -2,6 +2,17 @@
 
 Sub-Sub follows the version numbers of npm. From version 1.0: a change in the third number (1.0.1) only fixes; a change in the second (1.1.0) adds features and removes or renames nothing that the Stability page lists; a change in the first (2.0.0) can break that list. Before 1.0, a change in the second number (0.13) could change how you use Sub-Sub.
 
+## 1.5.0 (2026-12-15)
+
+Adds a References pane to the browser view and one judge setting for claim support, and runs Starbuck 0.5.0. Nothing on the Stability page changes.
+
+- References pane (`subsub web`): select References at the top, choose a manuscript in the working folder or the Sub-Sub folder (Word, LaTeX, Markdown or Quarto), or type its path, and select Check references. Starbuck runs on the file without a chat turn. The pane shows the reference counts, the references that failed or need attention, citations without an entry, entries not cited, sentences without a citation and warnings; Open report opens the HTML report in `_starbuck`. One check runs at a time, and closing Sub-Sub stops it.
+- Claim support in the pane: with a judge model, select Check claim support to judge each cited sentence and see the verdict counts. The pane also shows the cited sentences of each reference.
+- Judge settings: an OpenAI-compatible endpoint (hosted or local, such as Ollama), a model and an optional API key. They are saved in Starbuck's settings file, `~/.config/starbuck/config.json` (or `STARBUCK_CONFIG`), readable only by you, and shared with Starbuck's CLI and web view. The key is never returned to the page and is kept when the same endpoint is saved with an empty key. A server on another computer must use https; http is accepted only on this computer. `STARBUCK_JUDGE_URL`, `STARBUCK_JUDGE_MODEL` and `STARBUCK_JUDGE_KEY` in the environment or Sub-Sub's env file take precedence and lock the dialog.
+- Saved judge settings are passed to the Starbuck process that Sub-Sub starts, so a Starbuck release that predates the shared setting also uses them.
+- The pinned Starbuck release is 0.5.0, with its local web view, shared judge settings and the fixes in [its changelog](https://github.com/tiagojct/starbuck/blob/main/CHANGELOG.md).
+- Tests: the expected Starbuck source comes from `STARBUCK_VERSION`, so a pin change no longer breaks the unit tests.
+
 ## 1.4.1 (2026-12-05)
 
 - `subsub init --layout flat`: the new `subsub-agent.md` named the files and folders of the folders layout (`Inbox/Zotero import queue.md`, `Literature/`, `[[Zotero tags]]`). Its links pointed to notes that do not exist in a flat folder. It now names the flat files: `subsub-import-queue.md`, `subsub-tag-review-NN.md`, the root of the folder and `[[subsub-tags]]`. A `subsub-agent.md` that is already there does not change. To fix it by hand, replace `[[Zotero tags]]` with `[[subsub-tags]]`, `Inbox/Zotero import queue.md` with `subsub-import-queue.md`, `Inbox/Zotero tag review NN.md` with `subsub-tag-review-NN.md`, and the folders `Literature/` and `Syntheses/` with the root of the folder. Sub-Sub itself read the old names correctly.
