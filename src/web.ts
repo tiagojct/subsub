@@ -23,7 +23,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize, relative, sep } from "node:path";
 import { pipeline } from "node:stream";
 import { agentDirFor, chooseCwd, PACKAGE_DIR, packageVersion } from "./cli.ts";
-import { configPath, loadConfig, parseEnvFile, RECOMMENDED_MODELS, readConfigFile, saveConfig, starbuckCommand, type SubsubConfig, uiLanguage, withStarbuck } from "./config.ts";
+import { configPath, expand, loadConfig, parseEnvFile, RECOMMENDED_MODELS, readConfigFile, saveConfig, starbuckCommand, type SubsubConfig, uiLanguage, withStarbuck } from "./config.ts";
 import { modelsAfterLogin } from "./init.ts";
 import { KEY_PROVIDERS, saveApiKey } from "./keys.ts";
 import { CUSTOM_DEFAULT_NAME, saveCustomProvider } from "./providers.ts";
@@ -154,8 +154,8 @@ export function starbuckAppEnv(cfg: Pick<SubsubConfig, "envFile">, processEnv: N
 	const out: Record<string, string> = {};
 	for (const key of [
 		"STARBUCK_EMAIL", "ZOTERO_CONTACT_EMAIL", "NCBI_API_KEY", "OPENALEX_API_KEY", "STARBUCK_ZOTERO_DIR",
-		"STARBUCK_CACHE_DIR", "STARBUCK_JUDGE_URL", "STARBUCK_JUDGE_MODEL", "STARBUCK_JUDGE_KEY", "STARBUCK_JUDGE_PARALLEL",
-		"STARBUCK_JUDGE2_URL", "STARBUCK_JUDGE2_MODEL", "STARBUCK_JUDGE2_KEY",
+		"STARBUCK_CACHE_DIR", "STARBUCK_CONFIG", "STARBUCK_JUDGE_URL", "STARBUCK_JUDGE_MODEL", "STARBUCK_JUDGE_KEY",
+		"STARBUCK_JUDGE_PARALLEL", "STARBUCK_JUDGE2_URL", "STARBUCK_JUDGE2_MODEL", "STARBUCK_JUDGE2_KEY",
 	]) {
 		const value = processEnv[key] || file[key];
 		if (value) out[key] = value;
@@ -163,9 +163,108 @@ export function starbuckAppEnv(cfg: Pick<SubsubConfig, "envFile">, processEnv: N
 	return out;
 }
 
+export interface JudgeStatus {
+	configured: boolean;
+	source: "none" | "environment" | "settings";
+	url: string;
+	model: string;
+	hasKey: boolean;
+}
+
+const JUDGE_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/** The settings file shared by Starbuck and Sub-Sub (STARBUCK_CONFIG overrides the path). */
+export function starbuckConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+	const home = env.HOME ?? homedir();
+	if (env.STARBUCK_CONFIG) return expand(env.STARBUCK_CONFIG, home);
+	return join(home, ".config", "starbuck", "config.json");
+}
+
+function judgeEndpoint(url: string): string {
+	const value = url.trim().replace(/\/+$/, "");
+	return value.endsWith("/chat/completions") ? value : `${value}/chat/completions`;
+}
+
+function judgeProblem(url: string, model: string, key: string): string | undefined {
+	if (!url) return "The endpoint is required.";
+	if (url.length > 500 || /\s/.test(url)) return "The endpoint must be a URL without spaces.";
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return "The endpoint must be a full URL, for example https://api.example.org/v1.";
+	}
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "The endpoint must be a full URL, for example https://api.example.org/v1.";
+	if (parsed.protocol === "http:" && !JUDGE_LOCAL_HOSTS.has(parsed.hostname)) return "Use https:// for a server on another computer.";
+	if (!model) return "The model id is required.";
+	if (model.length > 200 || /\s/.test(model)) return "A model id has no spaces.";
+	if (key.length > 400 || /\s/.test(key)) return "That does not look like an API key.";
+	return undefined;
+}
+
+function readStarbuckConfig(path: string): Record<string, any> {
+	try {
+		const data = JSON.parse(readFileSync(path, "utf8"));
+		return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+	} catch {
+		return {};
+	}
+}
+
+/** Judge endpoint from the environment/env file or the shared settings file, without the key. */
+export function starbuckJudgeStatus(cfg: Pick<SubsubConfig, "envFile">, processEnv: NodeJS.ProcessEnv = process.env): JudgeStatus {
+	const appEnv = { ...processEnv, ...starbuckAppEnv(cfg, processEnv) };
+	const url = String(appEnv.STARBUCK_JUDGE_URL ?? "").trim();
+	const model = String(appEnv.STARBUCK_JUDGE_MODEL ?? "").trim();
+	if (url || model) {
+		return { configured: Boolean(url && model), source: "environment", url, model,
+			hasKey: Boolean(String(appEnv.STARBUCK_JUDGE_KEY ?? "").trim()) };
+	}
+	const saved = readStarbuckConfig(starbuckConfigPath(appEnv)).judge;
+	if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+		const s = saved as Record<string, unknown>;
+		const u = String(s.url ?? "").trim(), m = String(s.model ?? "").trim(), k = String(s.key ?? "").trim();
+		if (!judgeProblem(u, m, k)) {
+			return { configured: true, source: "settings", url: u, model: m, hasKey: Boolean(k) };
+		}
+	}
+	return { configured: false, source: "none", url: "", model: "", hasKey: false };
+}
+
+/** Save or remove the shared judge settings. The key is kept when the same endpoint is saved with an empty key. */
+export function saveStarbuckJudge(
+	cfg: Pick<SubsubConfig, "envFile">,
+	processEnv: NodeJS.ProcessEnv,
+	body: { url?: unknown; model?: unknown; key?: unknown; remove?: unknown },
+): JudgeStatus {
+	if (starbuckJudgeStatus(cfg, processEnv).source === "environment") {
+		throw new Error("The judge is set by STARBUCK_JUDGE_* environment variables. Remove them to change it here.");
+	}
+	const appEnv = { ...processEnv, ...starbuckAppEnv(cfg, processEnv) };
+	const path = starbuckConfigPath(appEnv);
+	const data = readStarbuckConfig(path);
+	mkdirSync(dirname(path), { recursive: true });
+	if (body.remove === true) {
+		delete data.judge;
+		writeFileSafe(path, `${JSON.stringify(data, null, 2)}\n`, { private: true });
+		return starbuckJudgeStatus(cfg, processEnv);
+	}
+	const url = String(body.url ?? "").trim();
+	const model = String(body.model ?? "").trim();
+	let key = String(body.key ?? "").trim();
+	const problem = judgeProblem(url, model, key);
+	if (problem) throw new Error(problem);
+	const old = data.judge && typeof data.judge === "object" && !Array.isArray(data.judge) ? (data.judge as Record<string, unknown>) : {};
+	if (!key && typeof old.url === "string" && judgeEndpoint(old.url).toLowerCase() === judgeEndpoint(url).toLowerCase()) {
+		key = String(old.key ?? "").trim();
+	}
+	data.judge = { url, model, key };
+	writeFileSafe(path, `${JSON.stringify(data, null, 2)}\n`, { private: true });
+	return starbuckJudgeStatus(cfg, processEnv);
+}
+
 export function starbuckJudgeConfigured(cfg: Pick<SubsubConfig, "envFile">, processEnv: NodeJS.ProcessEnv = process.env): boolean {
-	const env = starbuckAppEnv(cfg, processEnv);
-	return Boolean(env.STARBUCK_JUDGE_URL && env.STARBUCK_JUDGE_MODEL);
+	return starbuckJudgeStatus(cfg, processEnv).configured;
 }
 
 /** Where a Starbuck check writes its JSON and HTML report next to a manuscript. */
@@ -717,11 +816,23 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					if (statSync(file).size > 20_000_000) return send(res, 413, { error: "too large to show" });
 					return streamFile(file, res, { ...common, "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
 				}
-				case "GET /api/references":
+				case "GET /api/references": {
+					const judge = starbuckJudgeStatus(cfg, env);
 					return send(res, 200, {
 						files: listManuscriptFiles(cwd, cfg.vault, cfg.envFile),
-						claims: starbuckJudgeConfigured(cfg, env),
+						claims: judge.configured,
+						judge,
 					});
+				}
+				case "POST /api/references/judge": {
+					const body = await readJson(req);
+					try {
+						const judge = saveStarbuckJudge(cfg, env, body);
+						return send(res, 200, { ok: true, judge });
+					} catch (err) {
+						return send(res, 400, { error: (err as Error).message });
+					}
+				}
 				case "POST /api/references/check": {
 					if (referenceBusy) return send(res, 409, { error: "busy" });
 					const body = await readJson(req);
@@ -732,7 +843,7 @@ export async function startWeb(opts: WebOptions, env: NodeJS.ProcessEnv = proces
 					}
 					const claims = body.claims === true;
 					if (claims && !starbuckJudgeConfigured(cfg, env)) {
-						return send(res, 400, { error: "No language model is configured for claim support. Set STARBUCK_JUDGE_URL and STARBUCK_JUDGE_MODEL, or turn off claim support." });
+						return send(res, 400, { error: "No judge model is configured for claim support. Open Judge settings, or turn off claim support." });
 					}
 					referenceBusy = true;
 					try {

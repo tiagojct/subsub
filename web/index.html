@@ -111,6 +111,10 @@
 						<button type="submit" class="primary small" id="refs-run" data-i18n="checkReferences">Check references</button>
 						<span class="small muted" id="refs-status" role="status" aria-live="polite"></span>
 					</div>
+					<div class="refs-actions">
+						<button type="button" class="secondary small" id="refs-judge-btn" data-i18n="judgeSettings">Judge settings</button>
+						<span class="small muted" id="refs-judge-status"></span>
+					</div>
 					<p class="small refs-error" id="refs-error" role="alert" hidden></p>
 				</form>
 				<div id="refs-result" class="refs-result" aria-live="polite"></div>
@@ -158,6 +162,32 @@
 			<p class="small muted" data-i18n="keyNote"></p>
 			<div class="modal-buttons"><button type="submit" class="primary" id="login-save" data-i18n="save">Save</button></div>
 			<p class="small muted" data-i18n="oauthNote"></p>
+		</form>
+	</dialog>
+
+	<dialog id="judge-dialog" class="modal">
+		<div class="modal-head">
+			<h2 data-i18n="judgeTitle">Judge model</h2>
+			<button type="button" class="link-btn" id="judge-close" data-i18n="close">Close</button>
+		</div>
+		<p class="hint" data-i18n="judgeHint">Any OpenAI-compatible endpoint: a hosted provider or a local server such as Ollama. The key is saved on this computer and sent only to that endpoint.</p>
+		<form id="judge-form" class="login">
+			<label><span data-i18n="judgeUrl">Endpoint</span>
+				<input type="text" id="judge-url" autocomplete="off" spellcheck="false" placeholder="https://api.example.org/v1">
+			</label>
+			<label><span data-i18n="judgeModel">Model</span>
+				<input type="text" id="judge-model" autocomplete="off" spellcheck="false" placeholder="model-name">
+			</label>
+			<label><span data-i18n="judgeKey">API key</span>
+				<input type="password" id="judge-key" autocomplete="off" spellcheck="false">
+			</label>
+			<p class="small muted" id="judge-key-note"></p>
+			<p class="small muted" id="judge-env-note" hidden data-i18n="judgeEnvNote"></p>
+			<p class="small refs-error" id="judge-error" role="alert" hidden></p>
+			<div class="modal-buttons">
+				<button type="button" class="secondary" id="judge-remove" data-i18n="judgeRemove" hidden>Remove</button>
+				<button type="submit" class="primary" id="judge-save" data-i18n="save">Save</button>
+			</div>
 		</form>
 	</dialog>
 </body>

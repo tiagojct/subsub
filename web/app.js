@@ -272,6 +272,7 @@ function applyLang() {
 	for (const e of document.querySelectorAll("[data-i18n-title]")) e.title = t(e.dataset.i18nTitle);
 	updateThemeUI();
 	updateLayoutUI();
+	if ($("refs-judge-status") && typeof renderRefsJudge === "function") renderRefsJudge();
 }
 
 function mode() {
@@ -571,6 +572,65 @@ async function openNote(path) {
 // ---------------------------------------------------------------- reference check pane
 
 let refsBusy = false;
+let refsJudge = { configured: false, source: "none", url: "", model: "", hasKey: false };
+
+function renderRefsJudge() {
+	$("refs-judge-status").textContent = refsJudge.configured
+		? t(refsJudge.source === "environment" ? "judgeStatusEnv" : "judgeStatus", { model: refsJudge.model })
+		: t("judgeNone");
+	$("refs-claims-row").hidden = !refsJudge.configured;
+	if (!refsJudge.configured) $("refs-claims").checked = false;
+}
+
+function openJudgeDialog() {
+	const env = refsJudge.source === "environment";
+	$("judge-error").hidden = true;
+	$("judge-url").value = refsJudge.url || "";
+	$("judge-model").value = refsJudge.model || "";
+	$("judge-key").value = "";
+	$("judge-key-note").textContent = t(refsJudge.hasKey ? "judgeKeySaved" : "judgeKeyNew");
+	$("judge-env-note").hidden = !env;
+	for (const id of ["judge-url", "judge-model", "judge-key"]) $(id).disabled = env;
+	$("judge-save").hidden = env;
+	$("judge-remove").hidden = !(refsJudge.configured && refsJudge.source === "settings");
+	$("judge-dialog").showModal();
+	if (!env) $("judge-url").focus();
+}
+
+function setRefsJudge(status) {
+	refsJudge = status;
+	renderRefsJudge();
+	if ($("judge-dialog").open) $("judge-dialog").close();
+}
+
+async function saveJudge(event) {
+	event.preventDefault();
+	const box = $("judge-error");
+	box.hidden = true;
+	try {
+		const data = await api("/api/references/judge", {
+			url: $("judge-url").value.trim(),
+			model: $("judge-model").value.trim(),
+			key: $("judge-key").value,
+		});
+		setRefsJudge(data.judge);
+	} catch (err) {
+		box.textContent = err.message;
+		box.hidden = false;
+	}
+}
+
+async function removeJudge() {
+	const box = $("judge-error");
+	box.hidden = true;
+	try {
+		const data = await api("/api/references/judge", { remove: true });
+		setRefsJudge(data.judge);
+	} catch (err) {
+		box.textContent = err.message;
+		box.hidden = false;
+	}
+}
 
 async function loadRefsFiles() {
 	try {
@@ -580,8 +640,10 @@ async function loadRefsFiles() {
 		for (const f of data.files ?? []) {
 			list.append(el("option", { value: f.path, label: f.rel }));
 		}
-		$("refs-claims-row").hidden = !data.claims;
-		if (!data.claims) $("refs-claims").checked = false;
+		refsJudge = data.judge ?? {
+			configured: Boolean(data.claims), source: data.claims ? "environment" : "none", url: "", model: "", hasKey: false,
+		};
+		renderRefsJudge();
 	} catch (err) {
 		note(err.message, "warning");
 	}
@@ -1925,6 +1987,10 @@ $("note-close").addEventListener("click", () => showPane(false));
 $("refs-btn").addEventListener("click", () => ($("refs-pane").hidden ? showRefsPane(true) : showRefsPane(false)));
 $("refs-close").addEventListener("click", () => showRefsPane(false));
 $("refs-form").addEventListener("submit", runRefsCheck);
+$("refs-judge-btn").addEventListener("click", openJudgeDialog);
+$("judge-close").addEventListener("click", () => $("judge-dialog").close());
+$("judge-form").addEventListener("submit", saveJudge);
+$("judge-remove").addEventListener("click", removeJudge);
 $("refs-pane").addEventListener("keydown", (e) => {
 	if (e.key === "Escape") showRefsPane(false);
 });

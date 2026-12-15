@@ -2292,10 +2292,33 @@ test("web: reference check panel finds manuscripts, builds the command and merge
 	const envFile = join(root, "env");
 	writeFileSync(envFile, "STARBUCK_EMAIL=file@example.org\nSTARBUCK_JUDGE_URL=https://judge.test/v1\nSTARBUCK_JUDGE_MODEL=m\n");
 	const cfg = { envFile, starbuckDir: sb, uvPath: join(root, "no-uv") };
+	const noConfig = { STARBUCK_CONFIG: join(root, "no-config.json") };
 	assert.equal(web.starbuckJudgeConfigured(cfg, {}), true);
-	assert.equal(web.starbuckJudgeConfigured({ envFile: undefined }, {}), false);
+	assert.equal(web.starbuckJudgeConfigured({ envFile: undefined }, noConfig), false);
 	assert.equal(web.starbuckAppEnv(cfg, { STARBUCK_EMAIL: "process@example.org" }).STARBUCK_EMAIL, "process@example.org");
 	assert.equal(web.starbuckAppEnv(cfg, {}).STARBUCK_EMAIL, "file@example.org");
+
+	// Shared judge settings: saved in Starbuck's config, key never returned, kept on same endpoint.
+	const judgeCfg = { envFile: undefined };
+	const configFile = join(root, "starbuck", "config.json");
+	const env = { STARBUCK_CONFIG: configFile };
+	assert.equal(web.starbuckJudgeStatus(judgeCfg, env).configured, false);
+	let status = web.saveStarbuckJudge(judgeCfg, env, { url: "https://api.example.org/v1", model: "judge-model", key: "secret-key" });
+	assert.deepEqual(status, { configured: true, source: "settings", url: "https://api.example.org/v1", model: "judge-model", hasKey: true });
+	assert.equal(JSON.stringify(status).includes("secret-key"), false);
+	assert.equal(JSON.parse(readFileSync(configFile, "utf8")).judge.key, "secret-key");
+	assert.equal(web.starbuckJudgeConfigured(judgeCfg, env), true);
+	status = web.saveStarbuckJudge(judgeCfg, env, { url: "https://api.example.org/v1/", model: "judge-model", key: "" });
+	assert.equal(status.hasKey, true, "same endpoint keeps the saved key");
+	status = web.saveStarbuckJudge(judgeCfg, env, { url: "https://other.example.org/v1", model: "judge-model", key: "" });
+	assert.equal(status.hasKey, false, "a new endpoint clears the old key");
+	assert.throws(() => web.saveStarbuckJudge(judgeCfg, env, { url: "http://example.org/v1", model: "m", key: "" }), /https/);
+	assert.throws(() => web.saveStarbuckJudge(judgeCfg, env, { url: "https://api.example.org/v1", model: "bad model", key: "" }), /spaces/);
+	const envWins = { ...env, STARBUCK_JUDGE_URL: "https://env.example.org/v1", STARBUCK_JUDGE_MODEL: "env-model" };
+	assert.deepEqual(web.starbuckJudgeStatus(judgeCfg, envWins), { configured: true, source: "environment", url: "https://env.example.org/v1", model: "env-model", hasKey: false });
+	assert.throws(() => web.saveStarbuckJudge(judgeCfg, envWins, { url: "https://api.example.org/v1", model: "m", key: "" }), /environment/);
+	status = web.saveStarbuckJudge(judgeCfg, env, { remove: true });
+	assert.equal(status.configured, false);
 	rmSync(root, { recursive: true, force: true });
 });
 
