@@ -2308,6 +2308,7 @@ test("web: reference check panel finds manuscripts, builds the command and merge
 	assert.equal(JSON.stringify(status).includes("secret-key"), false);
 	assert.equal(JSON.parse(readFileSync(configFile, "utf8")).judge.key, "secret-key");
 	assert.equal(web.starbuckJudgeConfigured(judgeCfg, env), true);
+	assert.deepEqual(web.starbuckJudgeEnv(judgeCfg, env), { STARBUCK_JUDGE_URL: "https://api.example.org/v1", STARBUCK_JUDGE_MODEL: "judge-model", STARBUCK_JUDGE_KEY: "secret-key" });
 	status = web.saveStarbuckJudge(judgeCfg, env, { url: "https://api.example.org/v1/", model: "judge-model", key: "" });
 	assert.equal(status.hasKey, true, "same endpoint keeps the saved key");
 	status = web.saveStarbuckJudge(judgeCfg, env, { url: "https://other.example.org/v1", model: "judge-model", key: "" });
@@ -2316,6 +2317,7 @@ test("web: reference check panel finds manuscripts, builds the command and merge
 	assert.throws(() => web.saveStarbuckJudge(judgeCfg, env, { url: "https://api.example.org/v1", model: "bad model", key: "" }), /spaces/);
 	const envWins = { ...env, STARBUCK_JUDGE_URL: "https://env.example.org/v1", STARBUCK_JUDGE_MODEL: "env-model" };
 	assert.deepEqual(web.starbuckJudgeStatus(judgeCfg, envWins), { configured: true, source: "environment", url: "https://env.example.org/v1", model: "env-model", hasKey: false });
+	assert.deepEqual(web.starbuckJudgeEnv(judgeCfg, envWins), {});
 	assert.throws(() => web.saveStarbuckJudge(judgeCfg, envWins, { url: "https://api.example.org/v1", model: "m", key: "" }), /environment/);
 	status = web.saveStarbuckJudge(judgeCfg, env, { remove: true });
 	assert.equal(status.configured, false);

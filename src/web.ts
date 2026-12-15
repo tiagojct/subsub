@@ -267,6 +267,18 @@ export function starbuckJudgeConfigured(cfg: Pick<SubsubConfig, "envFile">, proc
 	return starbuckJudgeStatus(cfg, processEnv).configured;
 }
 
+/** Saved judge settings as environment variables for the Starbuck child, so older releases use them too. */
+export function starbuckJudgeEnv(cfg: Pick<SubsubConfig, "envFile">, processEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	if (starbuckJudgeStatus(cfg, processEnv).source !== "settings") return {};
+	const appEnv = { ...processEnv, ...starbuckAppEnv(cfg, processEnv) };
+	const saved = readStarbuckConfig(starbuckConfigPath(appEnv)).judge;
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	const s = saved as Record<string, unknown>;
+	const url = String(s.url ?? "").trim(), model = String(s.model ?? "").trim(), key = String(s.key ?? "").trim();
+	if (judgeProblem(url, model, key)) return {};
+	return { STARBUCK_JUDGE_URL: url, STARBUCK_JUDGE_MODEL: model, ...(key ? { STARBUCK_JUDGE_KEY: key } : {}) };
+}
+
 /** Where a Starbuck check writes its JSON and HTML report next to a manuscript. */
 export function reportFiles(file: string): { json: string; html: string } {
 	const stem = basename(file).replace(/\.[^.]+$/, "");
@@ -329,7 +341,7 @@ export async function runStarbuckCheck(
 	rmSync(jsonPath, { force: true });
 	rmSync(htmlPath, { force: true });
 	const { command, args } = starbuckCheckCommand(cfg, env, file, claims);
-	const childEnv = { ...env, ...starbuckAppEnv(cfg, env) };
+	const childEnv = { ...env, ...starbuckAppEnv(cfg, env), ...starbuckJudgeEnv(cfg, env) };
 	const { code, stdout, stderr } = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
 		const child = spawn(command, args, { cwd, env: childEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 		onSpawn?.(child);
